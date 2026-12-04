@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
+from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 
 from teams.permissions import can_manage_membership
@@ -96,3 +97,8 @@ class AccountAdmin(UserAdmin):
             super().save_model(request, obj, form, change)
         else:
             set_membership(actor=request.user, user=obj, team=obj.team)
+
+    def user_change_password(self, request, id, form_url=''):
+        if not request.user.is_superuser:
+            raise PermissionDenied('Only superusers may change another user’s password.')
+        return super().user_change_password(request, id, form_url)

@@ -1,6 +1,8 @@
 from asgiref.sync import sync_to_async
+from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import Permission
+from django.db.models import Q
 
 
 def can_manage_membership(actor, user, team):
@@ -57,3 +59,27 @@ class TeamPermissionBackend(ModelBackend):
 
     async def aget_all_permissions(self, user_obj, obj=None):
         return await self.aget_group_permissions(user_obj, obj)
+
+    def with_perm(self, perm, is_active=True, include_superusers=True, obj=None):
+        User = get_user_model()
+        if isinstance(perm, str):
+            try:
+                app_label, codename = perm.split('.')
+            except ValueError:
+                raise ValueError('Permission must be app_label.permission_codename.') from None
+            permissions = Permission.objects.filter(
+                content_type__app_label=app_label, codename=codename,
+            )
+        elif isinstance(perm, Permission):
+            permissions = Permission.objects.filter(pk=perm.pk)
+        else:
+            raise TypeError('Permission must be a string or Permission instance.')
+        if obj is not None:
+            return User.objects.none()
+        matches = Q(is_staff=True, team__groups__permissions__in=permissions)
+        if include_superusers:
+            matches |= Q(is_superuser=True)
+        queryset = User.objects.filter(matches, is_blocked=False)
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active)
+        return queryset.distinct()

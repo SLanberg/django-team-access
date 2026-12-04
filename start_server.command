@@ -18,7 +18,8 @@ if ! .venv/bin/python -c 'import django, asgiref, sqlparse; assert django.get_ve
 fi
 
 .venv/bin/python manage.py migrate
+SERVER_PORT="${PORT:-8001}"
 echo
-echo "Development server: http://127.0.0.1:8000/"
+echo "Development server: http://127.0.0.1:${SERVER_PORT}/"
 echo "Press Control+C to stop the server."
-.venv/bin/python manage.py runserver 127.0.0.1:8000
+.venv/bin/python manage.py runserver "127.0.0.1:${SERVER_PORT}"

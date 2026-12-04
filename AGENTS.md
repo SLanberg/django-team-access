@@ -1,0 +1,38 @@
+# Rule: Quick Commit Command ('commit' / 'comment')
+
+## Trigger
+When the user sends exactly one of these single words:
+
+- `commit`
+- `comment`
+
+## Inspect Changes and Establish Context
+Before writing the command, silently inspect the repository:
+
+- Run `git status --short`, `git diff --cached`, and `git diff` to identify staged and unstaged changes.
+- If there are staged changes, describe only those changes, because they are what `git commit` will commit.
+- If nothing is staged, use the unstaged diff and inspect relevant untracked files to draft a message for the pending work. Do not stage files automatically; the user must stage the intended changes before using the command.
+- Read relevant surrounding code, project instructions, and documentation when needed to understand the changed behavior and its purpose. Use recent commit history only to understand repository conventions, never as evidence of current changes.
+- Ground every claim in the inspected changes or verified context. Do not invent features, motivation, fixes, test results, or outcomes. Include a reason only when supported by the evidence.
+- Choose the Conventional Commit type and optional scope from the actual changes. Write a concise subject and concrete body bullets explaining what changed and, when supported, why it matters.
+- Do not claim tests passed unless their results were actually observed for the current changes.
+- If there are no pending changes, output only a command block containing `# No pending changes found; no commit message generated.` Do not fabricate a commit message.
+- Inspect silently even though the final response must contain only the command block. This trigger requests a suggested command; do not execute a commit or modify the staging area.
+
+## Strict Output Requirement
+Output **ONLY** the ready-to-copy, expanded `git commit` command block and **absolutely nothing else**:
+
+- No introductory greetings or pleasantries.
+- No explanatory analysis or file lists.
+- No follow-up questions.
+- Use Conventional Commits.
+- Write all commit messages in **US English (en-US)**. Use American spelling, vocabulary, and grammar consistently. Never use British English.
+
+## Format Example
+```diff
+git commit -m "refactor(frontend): organize component structure and enforce US English
+
+- Group components into domain folders (assistant, auth, chat, digest, layout, monitor)
+- Standardize all copy, scheduler, and landing text to US English (en-US)
+- Add rules for en-US standards and the quick commit trigger"
+```

@@ -1,3 +1,4 @@
+from django.contrib.auth import get_backends, load_backend
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.core.exceptions import ValidationError
@@ -34,6 +35,21 @@ class UserManager(BaseUserManager):
         if not extra_fields['is_staff'] or not extra_fields['is_superuser']:
             raise ValueError('A superuser must have is_staff=True and is_superuser=True.')
         return self.create_user(email, password, **extra_fields)
+
+    def with_perm(self, perm, is_active=True, include_superusers=True, backend=None, obj=None):
+        if backend is None:
+            backends = get_backends()
+            if len(backends) != 1:
+                raise ValueError('Specify a backend when multiple backends are configured.')
+            backend = backends[0]
+        elif isinstance(backend, str):
+            backend = load_backend(backend)
+        else:
+            raise TypeError('Backend must be a dotted import path.')
+        if hasattr(backend, 'with_perm'):
+            return backend.with_perm(perm, is_active=is_active,
+                                     include_superusers=include_superusers, obj=obj)
+        return self.none()
 
 
 class User(AbstractBaseUser, PermissionsMixin):
