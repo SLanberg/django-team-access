@@ -87,6 +87,23 @@ that name. `config` remains the project configuration package.
 
 ## Checks
 
+Install development dependencies and Chromium once before running tests:
+
+```sh
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m playwright install chromium
+```
+
+The single Playwright smoke test opens the homepage in headless Chromium and
+checks that the Admin login form appears. Django starts and stops a temporary
+test server automatically; no running development server is needed.
+
+```sh
+.venv/bin/python manage.py test accounts.test_browser
+```
+
+Run the project checks and full test suite (including the browser test):
+
 ```sh
 .venv/bin/python manage.py check
 .venv/bin/python manage.py test accounts teams
