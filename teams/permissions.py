@@ -1,0 +1,59 @@
+from asgiref.sync import sync_to_async
+from django.contrib.auth.backends import ModelBackend
+from django.contrib.auth.models import Permission
+
+
+def can_manage_membership(actor, user, team):
+    if not actor.is_authenticated or not actor.is_active or actor.is_blocked:
+        return False
+    if actor.is_superuser:
+        return True
+    return bool(
+        actor.is_staff and actor.is_team_lead and actor.team_id
+        and user.is_staff and not user.is_superuser and not user.is_team_lead
+        and user.pk != actor.pk
+        and user.team_id in (None, actor.team_id)
+        and (team is None or team.pk == actor.team_id)
+    )
+
+
+class TeamPermissionBackend(ModelBackend):
+    """Use Django permissions through team groups, without copying memberships."""
+
+    def user_can_authenticate(self, user):
+        return super().user_can_authenticate(user) and not user.is_blocked
+
+    def get_user_permissions(self, user_obj, obj=None):
+        # Individual user grants are intentionally not used by this project.
+        return set()
+
+    def get_group_permissions(self, user_obj, obj=None):
+        if (
+            obj is not None or not user_obj.is_authenticated
+            or not self.user_can_authenticate(user_obj) or not user_obj.is_staff
+        ):
+            return set()
+        if user_obj.is_superuser:
+            permissions = Permission.objects.all()
+        elif user_obj.team_id:
+            permissions = Permission.objects.filter(group__teams__pk=user_obj.team_id)
+        else:
+            return set()
+        return {
+            f'{app}.{code}' for app, code in permissions.values_list(
+                'content_type__app_label', 'codename'
+            )
+        }
+
+    def get_all_permissions(self, user_obj, obj=None):
+        # Read current assignments so removing a group takes effect immediately.
+        return self.get_group_permissions(user_obj, obj)
+
+    async def aget_user_permissions(self, user_obj, obj=None):
+        return self.get_user_permissions(user_obj, obj)
+
+    async def aget_group_permissions(self, user_obj, obj=None):
+        return await sync_to_async(self.get_group_permissions)(user_obj, obj)
+
+    async def aget_all_permissions(self, user_obj, obj=None):
+        return await self.aget_group_permissions(user_obj, obj)
