@@ -1,0 +1,156 @@
+"""Provisional migration scenarios; the README contracts still need user confirmation."""
+import json
+from django.test import SimpleTestCase
+
+from .testing import run_django, temporary_database
+
+
+class StagingMigrationTests(SimpleTestCase):
+    def run_migration_scenario(self, code, environment='staging'):
+        with temporary_database() as database:
+            result = run_django(code, environment=environment,
+                                variables={'DJANGO_SECRET_KEY': 'test-only-secret'}, database=database)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_fresh_staging_contains_exactly_the_documented_roster_without_login_passwords(self):
+        """Catches wrong identities, roles, teams, names, extra accounts, or usable default passwords."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from teams.models import Team
+call_command('migrate', verbosity=0)
+User = get_user_model()
+print(json.dumps({
+    'teams': list(Team.objects.order_by('name').values_list('name', flat=True)),
+    'users': [[u.email, u.first_name, u.last_name, u.team.name if u.team else None,
+               u.is_superuser, u.is_team_lead, u.is_staff, u.is_active, u.has_usable_password()]
+              for u in User.objects.order_by('email')],
+}))
+''')
+        self.assertEqual(report['teams'], ['Team A', 'Team B'])
+        self.assertEqual(report['users'], [
+            ['angel.face@fightclub.example', 'Angel', 'Face', 'Team A', False, False, True, True, False],
+            ['lou@fightclub.example', 'Raymond', 'Hessel', 'Team B', False, False, True, True, False],
+            ['marla.singer@fightclub.example', 'Marla', 'Singer', None, True, False, True, True, False],
+            ['narrator@fightclub.example', 'Edward', 'Norton', 'Team B', False, True, True, True, False],
+            ['richard.chesler@fightclub.example', 'Richard', 'Chesler', 'Team B', False, False, True, True, False],
+            ['robert.paulson@fightclub.example', 'Robert', 'Paulson', 'Team A', False, False, True, True, False],
+            ['tyler.durden@fightclub.example', 'Tyler', 'Durden', 'Team A', False, True, True, True, False],
+        ])
+
+    def test_seed_preserves_matching_existing_account_and_team(self):
+        """Catches case-sensitive duplicate seeding or overwriting an existing password and profile."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.contrib.auth import get_user_model
+from teams.models import Team
+call_command('migrate', 'accounts', '0002', verbosity=0)
+# Historical models are needed only to arrange a database from before the name migration.
+state = MigrationExecutor(connection).loader.project_state([('accounts', '0002_initial')]).apps
+OldUser = state.get_model('accounts', 'User')
+OldTeam = state.get_model('teams', 'Team')
+team = OldTeam.objects.create(name='Team A')
+old = OldUser.objects.create(email='TYLER.DURDEN@fightclub.example', name='Existing Person',
+                             password='!keep-this-password', is_staff=True, team=team, is_active=False)
+old_id, team_id = old.pk, team.pk
+call_command('migrate', verbosity=0)
+user = get_user_model().objects.get(pk=old_id)
+print(json.dumps({
+    'matching_users': get_user_model().objects.filter(email__iexact='tyler.durden@fightclub.example').count(),
+    'team_preserved': Team.objects.get(name='Team A').pk == team_id,
+    'name': user.get_full_name(), 'password': user.password,
+    'active': user.is_active, 'lead': user.is_team_lead, 'team_preserved_on_user': user.team_id == team_id,
+}))
+''')
+        self.assertEqual(report, {
+            'matching_users': 1, 'team_preserved': True, 'name': 'Existing Person',
+            'password': '!keep-this-password', 'active': False, 'lead': False,
+            'team_preserved_on_user': True,
+        })
+
+    def test_role_reassignment_preserves_existing_credentials_and_other_account_details(self):
+        """Catches fixing seeded roles by deleting accounts or resetting their credentials/status."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.contrib.auth import get_user_model
+call_command('migrate', 'accounts', '0003', verbosity=0)
+state = MigrationExecutor(connection).loader.project_state([('accounts', '0003_seed_teams_and_users')]).apps
+OldUser = state.get_model('accounts', 'User')
+ids = {}
+for email in ('narrator@fightclub.example', 'marla.singer@fightclub.example'):
+    user = OldUser.objects.get(email=email)
+    ids[email] = user.pk
+    OldUser.objects.filter(pk=user.pk).update(password='!preserve-edited-password', is_active=False)
+call_command('migrate', verbosity=0)
+print(json.dumps([[u.email, u.pk == ids[u.email], u.password, u.is_active, u.is_superuser,
+                   u.is_team_lead, u.team.name if u.team else None]
+                  for u in get_user_model().objects.filter(email__in=ids).order_by('email')]))
+''')
+        self.assertEqual(report, [
+            ['marla.singer@fightclub.example', True, '!preserve-edited-password', False, True, False, None],
+            ['narrator@fightclub.example', True, '!preserve-edited-password', False, False, True, 'Team B'],
+        ])
+
+    def test_legacy_names_are_split_without_changing_logins_or_passwords(self):
+        """Catches dropping legacy surnames, blank required names, or rewriting login credentials."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.contrib.auth import get_user_model
+call_command('migrate', 'accounts', '0004', verbosity=0)
+state = MigrationExecutor(connection).loader.project_state([('accounts', '0004_narrator_leads_team_b')]).apps
+OldUser = state.get_model('accounts', 'User')
+for email, name in [('multi@example.com', 'Alex Rivera Chen'), ('single@example.com', 'Prince')]:
+    OldUser.objects.create(email=email, name=name, password='!legacy-password')
+call_command('migrate', verbosity=0)
+print(json.dumps(list(get_user_model().objects.order_by('email').values_list(
+    'email', 'first_name', 'last_name', 'password'))))
+''', environment='production')
+        self.assertEqual(report, [
+            ['multi@example.com', 'Alex', 'Rivera Chen', '!legacy-password'],
+            ['single@example.com', 'Prince', 'Unknown', '!legacy-password'],
+        ])
+
+    def test_repeated_migrate_does_not_reset_edited_staging_accounts(self):
+        """Catches seeding on every migrate and undoing real administrator edits."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+call_command('migrate', verbosity=0)
+User = get_user_model()
+user = User.objects.get(email='lou@fightclub.example')
+user.first_name = 'Edited'
+user.set_password('Explicitly-chosen-password-719!')
+user.save()
+call_command('migrate', verbosity=0)
+user.refresh_from_db()
+print(json.dumps([User.objects.count(), user.first_name,
+                  user.check_password('Explicitly-chosen-password-719!')]))
+''')
+        self.assertEqual(report, [7, 'Edited', True])
+
+    def test_reversing_seed_and_role_migrations_keeps_existing_accounts_and_teams(self):
+        """Catches seed rollback deleting identities that may already have been used."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+call_command('migrate', 'accounts', '0004', verbosity=0)
+call_command('migrate', 'accounts', '0002', verbosity=0)
+state = MigrationExecutor(connection).loader.project_state([('accounts', '0002_initial')]).apps
+print(json.dumps([state.get_model('accounts', 'User').objects.count(),
+                  state.get_model('teams', 'Team').objects.count()]))
+''')
+        self.assertEqual(report, [7, 2])

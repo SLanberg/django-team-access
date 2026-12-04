@@ -13,21 +13,21 @@ from .models import User
 class AccountAdmin(UserAdmin):
     form = AccountChangeForm
     add_form = AccountCreationForm
-    list_display = ('id', 'email', 'name', 'team', 'is_team_lead', 'is_staff', 'is_active', 'is_blocked')
+    list_display = ('id', 'email', 'first_name', 'last_name', 'team', 'is_team_lead', 'is_staff', 'is_active', 'is_blocked')
     list_filter = ('is_staff', 'is_active', 'is_blocked', 'is_team_lead', 'team')
-    search_fields = ('email', 'name')
+    search_fields = ('email', 'first_name', 'last_name')
     ordering = ('email',)
     readonly_fields = ('id', 'created_at', 'last_login')
     filter_horizontal = ()
     fieldsets = (
-        (None, {'fields': ('id', 'email', 'name', 'password')}),
+        (None, {'fields': ('id', 'email', 'first_name', 'last_name', 'password')}),
         ('Status', {'fields': ('is_staff', 'is_active', 'is_blocked', 'is_superuser')}),
         ('Team', {'fields': ('team', 'is_team_lead')}),
         ('Dates', {'fields': ('created_at', 'last_login')}),
     )
     add_fieldsets = (
         (None, {'classes': ('wide',), 'fields': (
-            'email', 'name', 'password1', 'password2', 'is_staff', 'is_active',
+            'email', 'first_name', 'last_name', 'password1', 'password2', 'is_staff', 'is_active',
             'is_blocked', 'is_superuser', 'team', 'is_team_lead',
         )}),
     )
@@ -75,12 +75,12 @@ class AccountAdmin(UserAdmin):
 
     def get_fieldsets(self, request, obj=None):
         if not request.user.is_superuser:
-            return ((None, {'fields': ('email', 'name', 'team')}),)
+            return ((None, {'fields': ('email', 'first_name', 'last_name', 'team')}),)
         return super().get_fieldsets(request, obj)
 
     def get_readonly_fields(self, request, obj=None):
         if not request.user.is_superuser:
-            return ('email', 'name')
+            return ('email', 'first_name', 'last_name')
         return super().get_readonly_fields(request, obj)
 
     def get_list_filter(self, request):

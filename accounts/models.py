@@ -54,7 +54,8 @@ class UserManager(BaseUserManager):
 
 class User(AbstractBaseUser, PermissionsMixin):
     email = models.EmailField(unique=True)
-    name = models.CharField(max_length=200)
+    first_name = models.CharField(max_length=200)
+    last_name = models.CharField(max_length=200)
     is_staff = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     is_blocked = models.BooleanField(default=False)
@@ -67,11 +68,13 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     objects = UserManager()
     USERNAME_FIELD = 'email'
-    REQUIRED_FIELDS = ['name']
+    REQUIRED_FIELDS = ['first_name', 'last_name']
 
     class Meta:
         ordering = ['email']
         constraints = [
+            models.CheckConstraint(condition=~models.Q(first_name=''), name='user_first_name_required'),
+            models.CheckConstraint(condition=~models.Q(last_name=''), name='user_last_name_required'),
             models.UniqueConstraint(Lower('email'), name='user_email_case_insensitive'),
             models.CheckConstraint(
                 condition=models.Q(team__isnull=True) | models.Q(is_staff=True),
@@ -94,8 +97,14 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def clean(self):
         super().clean()
+        self.first_name = self.first_name.strip()
+        self.last_name = self.last_name.strip()
         self.email = type(self).objects.normalize_email(self.email)
         errors = {}
+        if not self.first_name:
+            errors['first_name'] = 'First name is required.'
+        if not self.last_name:
+            errors['last_name'] = 'Last name is required.'
         if self.team_id and not self.is_staff:
             errors['team'] = 'Only staff users can belong to a team.'
         if self.is_team_lead and (not self.is_staff or not self.team_id):
@@ -112,10 +121,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         super().save(*args, **kwargs)
 
     def get_full_name(self):
-        return self.name
+        return f'{self.first_name} {self.last_name}'.strip()
 
     def get_short_name(self):
-        return self.name
+        return self.first_name
 
     def __str__(self):
         return self.email

@@ -17,9 +17,10 @@ if ! .venv/bin/python -c 'import django, asgiref, sqlparse; assert django.get_ve
     .venv/bin/python -m pip install -r requirements.txt
 fi
 
+export APP_ENV="${APP_ENV:-staging}"
 .venv/bin/python manage.py migrate
 SERVER_PORT="${PORT:-8001}"
 echo
-echo "Development server: http://127.0.0.1:${SERVER_PORT}/"
+echo "${APP_ENV} development server: http://127.0.0.1:${SERVER_PORT}/"
 echo "Press Control+C to stop the server."
 .venv/bin/python manage.py runserver "127.0.0.1:${SERVER_PORT}"

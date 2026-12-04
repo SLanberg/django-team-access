@@ -1,6 +1,6 @@
 # Django users and teams
 
-Django 5.2 project using SQLite (`db.sqlite3`), email authentication, and Django Admin.
+Django 5.2 project using separate SQLite databases for staging and production, email authentication, and Django Admin.
 
 ## Start the server on macOS
 
@@ -16,7 +16,68 @@ project running on port 8000. To choose another port from Terminal:
 PORT=8002 ./start_server.command
 ```
 
-## Create your first administrator
+## Environments
+
+`APP_ENV=staging` (the default) uses `db.staging.sqlite3` with debug enabled.
+`APP_ENV=production` uses `db.production.sqlite3` with debug disabled. Invalid
+values fail at startup. Both environments use the same application code.
+The existing `db.sqlite3` is left untouched and is no longer used automatically.
+
+For staging:
+
+```sh
+APP_ENV=staging .venv/bin/python manage.py migrate
+APP_ENV=staging ./start_server.command
+```
+
+For production, set a private secret key and your actual host names in the process
+environment before running commands:
+
+```sh
+export APP_ENV=production
+export DJANGO_SECRET_KEY='replace-with-a-private-random-secret'
+export DJANGO_ALLOWED_HOSTS='your-domain.example'
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py createsuperuser
+```
+
+Use these same environment variables with your production WSGI/ASGI server.
+`start_server.command` runs Django's development server for local use only.
+A fresh production database contains no sample users or teams. Environment
+selection does not remove data from databases that already contain users.
+
+## Staging users and teams
+
+In staging only, running `.venv/bin/python manage.py migrate` automatically creates seven users
+and two teams. One administrator plus two leads and four members totals seven.
+
+| Role | Name | Email | Team |
+| --- | --- | --- | --- |
+| Administrator | Marla Singer | marla.singer@fightclub.example | — |
+| Lead | Tyler Durden | tyler.durden@fightclub.example | Team A |
+| Member | Robert Paulson | robert.paulson@fightclub.example | Team A |
+| Member | Angel Face | angel.face@fightclub.example | Team A |
+| Lead | Edward Norton | narrator@fightclub.example | Team B |
+| Member | Richard Chesler | richard.chesler@fightclub.example | Team B |
+| Member | Raymond Hessel | lou@fightclub.example | Team B |
+
+These accounts start with unusable passwords. Set a password for each account
+you want to sign in with, for example:
+
+```sh
+.venv/bin/python manage.py changepassword marla.singer@fightclub.example
+```
+
+The data migration preserves existing users with matching emails (case
+insensitive) and teams with matching names. A follow-up migration assigns the
+Narrator to lead Team B and makes Marla Singer the administrator, preserving
+their passwords and other account details. The next migration splits display
+names into required first and last names, renames the Team B lead to Edward
+Norton and Lou to Raymond Hessel, and preserves their login emails. Existing
+single-word names receive `Unknown` as the last name; edit it in Admin. Rolling back these migrations keeps the data to
+avoid deleting accounts that may have been used or edited.
+
+## Create an additional administrator
 
 From this project directory, run:
 
@@ -24,14 +85,14 @@ From this project directory, run:
 .venv/bin/python manage.py createsuperuser
 ```
 
-Enter your email, display name, and password when prompted. Then sign in at
+Enter your email, first name, last name, and password when prompted. Then sign in at
 http://127.0.0.1:8001/admin/. No default credentials are included.
 
 ## Models and roles
 
 All people use `accounts.User`, built on Django's `AbstractBaseUser` and
 `PermissionsMixin`. Django's default concrete User cannot satisfy the requested
-unique email login, display name, and blocking fields without customization.
+unique email login, required first and last names, and blocking fields without customization.
 We reuse Django's password hashing, authentication, sessions, groups, permissions,
 and admin rather than creating separate models for each role.
 
@@ -43,7 +104,7 @@ and admin rather than creating separate models for each role.
 | Customer | `is_staff=False`, no team | Can authenticate when active and unblocked; cannot enter Admin |
 
 The requested user fields are `id` (BigAutoField), `email` (unique EmailField),
-`name` (CharField, 200), `password` (Django password hash), `is_staff`, `is_active`,
+`first_name` and `last_name` (required CharFields, 200 each), `password` (Django password hash), `is_staff`, `is_active`,
 `is_blocked`, `is_superuser`, and `created_at`. Email login and uniqueness are
 case insensitive. The model also includes `team`, `is_team_lead`, and Django's
 inherited `last_login`, `groups`, and `user_permissions` fields.
@@ -115,4 +176,4 @@ It was backed up to `db.sqlite3.before-custom-user.bak` before initializing the
 custom user schema. Future databases should be created using the migrations.
 Do not swap `AUTH_USER_MODEL` in a populated database without a data migration plan.
 
-This configuration uses Django development settings and the development server.
+The launcher uses Django’s development server; production hosting requires a production WSGI/ASGI server and deployment configuration.

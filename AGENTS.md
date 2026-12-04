@@ -36,3 +36,13 @@ git commit -m "refactor(frontend): organize component structure and enforce US E
 - Standardize all copy, scheduler, and landing text to US English (en-US)
 - Add rules for en-US standards and the quick commit trigger"
 ```
+
+# Behavioral testing
+
+Use the `meaningful-testing` skill when writing or rewriting tests.
+
+- Derive expected behavior from requirements and public contracts, independently of the implementation.
+- Test observable outcomes through public interfaces.
+- Do not copy production logic into expected values.
+- Explain which plausible incorrect behavior each test would catch.
+- If the requirement is unclear, surface that ambiguity instead of treating current behavior as correct.

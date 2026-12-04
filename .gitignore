@@ -8,3 +8,6 @@ db.sqlite3*.bak
 .env
 .env.*
 !.env.example
+
+db.staging.sqlite3*
+db.production.sqlite3*

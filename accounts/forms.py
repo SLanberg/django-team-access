@@ -6,7 +6,7 @@ from .models import User
 class AccountCreationForm(BaseUserCreationForm):
     class Meta:
         model = User
-        fields = ('email', 'name')
+        fields = ('email', 'first_name', 'last_name')
 
 
 class AccountChangeForm(UserChangeForm):

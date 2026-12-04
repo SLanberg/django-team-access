@@ -1,187 +1,276 @@
+"""Provisional team scenarios; the README contracts still need user confirmation."""
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group, Permission
 from django.core.exceptions import PermissionDenied
-from django.test import TestCase, override_settings
+from django.db.models.deletion import ProtectedError
+from django.test import TestCase
 from django.urls import reverse
 
+from accounts.testing import PASSWORD, create_account
 from .models import Team
 from .services import set_membership
 
 User = get_user_model()
 
 
-@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
-class TeamTests(TestCase):
+class TeamScenario(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.team = Team.objects.create(name='Support')
-        cls.other_team = Team.objects.create(name='Sales')
-        cls.admin = User.objects.create_superuser('admin@example.com', 'test-password', name='Admin')
-        cls.lead = User.objects.create_user('lead@example.com', name='Lead', is_staff=True,
-                                           team=cls.team, is_team_lead=True)
-        cls.member = User.objects.create_user('member@example.com', name='Member',
-                                             is_staff=True, team=cls.team)
-        cls.other = User.objects.create_user('other@example.com', name='Other',
-                                            is_staff=True, team=cls.other_team)
-        cls.unassigned = User.objects.create_user('new@example.com', name='New', is_staff=True)
-        cls.customer = User.objects.create_user('customer@example.com', name='Customer')
-        cls.group = Group.objects.create(name='Team permissions')
+        cls.support = Team.objects.create(name='Support')
+        cls.sales = Team.objects.create(name='Sales')
+        cls.admin = User.objects.create_superuser(
+            'admin@example.com', PASSWORD, first_name='Sam', last_name='Lee',
+        )
+        cls.lead = create_account('lead@example.com', is_staff=True, team=cls.support, is_team_lead=True)
+        cls.second_lead = create_account('second-lead@example.com', is_staff=True, team=cls.support, is_team_lead=True)
+        cls.member = create_account('member@example.com', is_staff=True, team=cls.support)
+        cls.outsider = create_account('outsider@example.com', is_staff=True, team=cls.sales)
+        cls.available = create_account('available@example.com', is_staff=True)
+        cls.customer = create_account('customer@example.com')
+        cls.group = Group.objects.create(name='Team readers')
         cls.permission = Permission.objects.get(content_type__app_label='teams', codename='view_team')
         cls.group.permissions.add(cls.permission)
 
-    def test_team_groups_grant_permissions_and_revocation_is_immediate(self):
+
+class TeamPermissionTests(TeamScenario):
+    def test_team_grant_and_revocation_change_permission_checks_immediately(self):
+        """Catches stale permission caches and leaking a grant into another team."""
         self.assertFalse(self.member.has_perm('teams.view_team'))
-        self.team.groups.add(self.group)
+        self.support.groups.add(self.group)
         self.assertTrue(self.member.has_perm('teams.view_team'))
         self.assertTrue(async_to_sync(self.member.ahas_perm)('teams.view_team'))
-        self.assertFalse(self.other.has_perm('teams.view_team'))
-        self.team.groups.clear()
+        self.assertFalse(self.outsider.has_perm('teams.view_team'))
+        self.support.groups.remove(self.group)
         self.assertFalse(self.member.has_perm('teams.view_team'))
+        self.assertFalse(async_to_sync(self.member.ahas_perm)('teams.view_team'))
 
-    def test_direct_user_groups_and_permissions_do_not_bypass_team_policy(self):
-        for user in (self.customer, self.member):
-            user.groups.add(self.group)
-            user.user_permissions.add(self.permission)
-            self.assertFalse(user.has_perm('teams.view_team'))
+    def test_removing_a_member_removes_their_team_permissions(self):
+        """Catches copied grants surviving after a person leaves their team."""
+        self.support.groups.add(self.group)
+        self.assertTrue(self.member.has_perm('teams.view_team'))
+        set_membership(actor=self.lead, user=self.member, team=None)
+        self.member.refresh_from_db()
+        self.assertFalse(self.member.has_perm('teams.view_team'))
+        self.assertTrue(self.member.is_staff)
 
-    def test_with_perm_returns_team_members_and_superusers(self):
-        self.team.groups.add(self.group)
+    def test_direct_grants_do_not_give_customers_or_staff_team_permissions(self):
+        """Catches falling back to Django's direct user or user-group permissions."""
+        for user in (self.customer, self.member, self.available):
+            with self.subTest(user=user.email):
+                user.groups.add(self.group)
+                user.user_permissions.add(self.permission)
+                self.assertFalse(user.has_perm('teams.view_team'))
+                self.assertFalse(async_to_sync(user.ahas_perm)('teams.view_team'))
+
+    def test_permission_lookup_returns_only_eligible_accounts(self):
+        """Catches listing inactive, unrelated, or directly granted users as authorized."""
+        # Isolate this lookup from sample administrators installed by staging migrations.
+        User.objects.exclude(pk__in=[self.admin.pk, self.lead.pk, self.second_lead.pk,
+                                    self.member.pk, self.outsider.pk, self.available.pk,
+                                    self.customer.pk]).delete()
+        inactive = create_account('inactive@example.com', is_staff=True, team=self.support, is_active=False)
+        self.support.groups.add(self.group)
         self.customer.groups.add(self.group)
-        self.assertSetEqual(set(User.objects.with_perm('teams.view_team')),
-                            {self.member, self.lead, self.admin})
-        self.assertSetEqual(set(User.objects.with_perm(self.permission, include_superusers=False)),
-                            {self.member, self.lead})
+        expected = {'admin@example.com', 'lead@example.com', 'second-lead@example.com', 'member@example.com'}
+        self.assertSetEqual(set(User.objects.with_perm('teams.view_team').values_list('email', flat=True)), expected)
+        self.assertSetEqual(
+            set(User.objects.with_perm(self.permission, include_superusers=False).values_list('email', flat=True)),
+            {'lead@example.com', 'second-lead@example.com', 'member@example.com'},
+        )
+        self.assertFalse(inactive.has_perm('teams.view_team'))
 
-    def test_lead_can_add_unassigned_staff_and_remove_own_member(self):
-        set_membership(actor=self.lead, user=self.unassigned, team=self.team)
-        self.unassigned.refresh_from_db()
-        self.assertEqual(self.unassigned.team, self.team)
+
+class MembershipTests(TeamScenario):
+    def test_lead_can_assign_available_staff_and_remove_ordinary_members(self):
+        """Catches denying legitimate membership management or changing account roles."""
+        set_membership(actor=self.lead, user=self.available, team=self.support)
+        self.available.refresh_from_db()
+        self.assertEqual(self.available.team, self.support)
+        self.assertFalse(self.available.is_team_lead)
         set_membership(actor=self.lead, user=self.member, team=None)
         self.member.refresh_from_db()
         self.assertIsNone(self.member.team)
         self.assertTrue(self.member.is_staff)
 
-    def test_lead_cannot_take_other_members_or_change_leads_superusers_and_customers(self):
-        for target, team in (
-            (self.other, self.team), (self.member, self.other_team),
-            (self.lead, None), (self.admin, self.team), (self.customer, self.team),
+    def test_lead_cannot_move_other_teams_members_or_manage_protected_roles(self):
+        """Catches stealing members, transferring them, or modifying any lead/admin/customer."""
+        for target, destination in (
+            (self.outsider, self.support), (self.outsider, None),
+            (self.member, self.sales), (self.lead, None), (self.second_lead, None),
+            (self.admin, self.support), (self.customer, self.support),
         ):
-            with self.subTest(target=target.email, team=team), self.assertRaises(PermissionDenied):
-                set_membership(actor=self.lead, user=target, team=team)
+            with self.subTest(target=target.email, destination=destination):
+                before = User.objects.filter(pk=target.pk).values().get()
+                with self.assertRaises(PermissionDenied):
+                    set_membership(actor=self.lead, user=target, team=destination)
+                self.assertEqual(User.objects.filter(pk=target.pk).values().get(), before)
 
-    def test_ordinary_inactive_and_anonymous_users_cannot_manage_members(self):
+    def test_members_customers_and_anonymous_visitors_cannot_assign_staff(self):
+        """Catches authorization based only on the target's eligibility."""
         for actor in (self.member, self.customer, AnonymousUser()):
-            with self.subTest(actor=actor), self.assertRaises(PermissionDenied):
-                set_membership(actor=actor, user=self.unassigned, team=self.team)
-        self.lead.is_active = False
-        self.lead.save(update_fields=['is_active'])
+            with self.subTest(actor=str(actor)):
+                with self.assertRaises(PermissionDenied):
+                    set_membership(actor=actor, user=self.available, team=self.support)
+                self.available.refresh_from_db()
+                self.assertIsNone(self.available.team)
+
+    def test_deactivated_lead_cannot_use_an_already_loaded_identity(self):
+        """Catches trusting a stale actor object after an administrator revokes access."""
+        User.objects.filter(pk=self.lead.pk).update(is_active=False)
         with self.assertRaises(PermissionDenied):
-            set_membership(actor=self.lead, user=self.unassigned, team=self.team)
+            set_membership(actor=self.lead, user=self.available, team=self.support)
+        self.available.refresh_from_db()
+        self.assertIsNone(self.available.team)
 
-    def test_superuser_can_move_members_between_teams(self):
-        set_membership(actor=self.admin, user=self.other, team=self.team)
-        self.other.refresh_from_db()
-        self.assertEqual(self.other.team, self.team)
+    def test_superuser_can_transfer_a_member_between_teams(self):
+        """Catches incorrectly applying the lead's transfer restriction to administrators."""
+        set_membership(actor=self.admin, user=self.outsider, team=self.support)
+        self.outsider.refresh_from_db()
+        self.assertEqual(self.outsider.team, self.support)
+        self.assertFalse(self.outsider.is_team_lead)
 
-    def test_superuser_can_create_team_with_groups_and_assign_a_lead_in_admin(self):
-        self.client.force_login(self.admin)
+    def test_team_with_members_cannot_be_deleted_until_members_are_reassigned(self):
+        """Catches cascading team deletion that destroys accounts or leaves them orphaned."""
+        with self.assertRaises(ProtectedError):
+            self.sales.delete()
+        self.assertTrue(Team.objects.filter(pk=self.sales.pk).exists())
+        self.outsider.refresh_from_db()
+        self.assertEqual(self.outsider.team, self.sales)
+        set_membership(actor=self.admin, user=self.outsider, team=None)
+        self.sales.delete()
+        self.assertTrue(User.objects.filter(pk=self.outsider.pk).exists())
+
+
+class LeadAdminTests(TeamScenario):
+    def setUp(self):
+        self.client.login(email='LEAD@example.com', password=PASSWORD)
+
+    def test_lead_only_sees_own_staff_and_available_staff_in_account_list(self):
+        """Catches exposing other teams, customers, or administrators in the account list."""
+        response = self.client.get(reverse('admin:accounts_user_changelist'))
+        self.assertEqual(response.status_code, 200)
+        for email in ('member@example.com', 'available@example.com', 'second-lead@example.com'):
+            self.assertContains(response, email)
+        for email in ('outsider@example.com', 'customer@example.com', 'admin@example.com'):
+            self.assertNotContains(response, email)
+
+    def test_lead_can_assign_and_remove_staff_through_admin(self):
+        """Catches a UI save reporting success without applying the requested membership."""
+        url = reverse('admin:accounts_user_change', args=[self.available.pk])
+        for destination, expected in ((str(self.support.pk), self.support), ('', None)):
+            with self.subTest(destination=destination):
+                response = self.client.post(url, {'team': destination, '_save': 'Save'})
+                self.assertEqual(response.status_code, 302)
+                self.available.refresh_from_db()
+                self.assertEqual(self.available.team, expected)
+
+    def test_forged_account_fields_cannot_escalate_or_rewrite_an_identity(self):
+        """Catches hidden fields still being accepted by the server during membership edits."""
+        response = self.client.post(reverse('admin:accounts_user_change', args=[self.available.pk]), {
+            'team': self.support.pk, 'email': 'stolen@example.com',
+            'first_name': 'Stolen', 'last_name': 'Identity', 'password': 'plaintext',
+            'is_superuser': 'on', 'is_team_lead': 'on', 'is_blocked': 'on',
+            'is_staff': '', 'is_active': '', 'groups': [self.group.pk],
+            'user_permissions': [self.permission.pk], '_save': 'Save',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.available.refresh_from_db()
+        self.assertEqual(self.available.team, self.support)
+        self.assertEqual(self.available.email, 'available@example.com')
+        self.assertEqual(self.available.get_full_name(), 'Alex Rivera')
+        self.assertTrue(self.available.is_staff)
+        self.assertTrue(self.available.is_active)
+        self.assertFalse(self.available.is_blocked)
+        self.assertFalse(self.available.is_superuser)
+        self.assertFalse(self.available.is_team_lead)
+        self.assertTrue(self.available.check_password(PASSWORD))
+        self.assertFalse(self.available.groups.exists())
+        self.assertFalse(self.available.user_permissions.exists())
+
+    def test_forged_destination_cannot_transfer_an_own_member(self):
+        """Catches accepting a team ID omitted from the lead's visible choices."""
+        response = self.client.post(reverse('admin:accounts_user_change', args=[self.member.pk]), {
+            'team': self.sales.pk, '_save': 'Save',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('team', response.context['adminform'].form.errors)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.team, self.support)
+
+    def test_direct_posts_cannot_modify_outsiders_or_other_leads(self):
+        """Catches protecting list visibility while leaving object URLs writable."""
+        for target in (self.outsider, self.second_lead, self.admin, self.customer):
+            with self.subTest(target=target.email):
+                before = User.objects.filter(pk=target.pk).values().get()
+                response = self.client.post(reverse('admin:accounts_user_change', args=[target.pk]), {
+                    'team': '', 'email': 'stolen@example.com', '_save': 'Save',
+                })
+                self.assertIn(response.status_code, (302, 403, 404))
+                self.assertEqual(User.objects.filter(pk=target.pk).values().get(), before)
+
+    def test_lead_can_read_own_team_but_cannot_rename_it(self):
+        """Catches a read-only team page accepting edits through a direct POST."""
+        url = reverse('admin:teams_team_change', args=[self.support.pk])
+        self.assertContains(self.client.get(url), 'Support')
+        self.assertEqual(self.client.post(url, {'name': 'Renamed', '_save': 'Save'}).status_code, 403)
+        self.support.refresh_from_db()
+        self.assertEqual(self.support.name, 'Support')
+
+    def test_lead_cannot_create_accounts_reset_passwords_or_manage_groups_and_teams(self):
+        """Catches hiding admin links without enforcing restrictions on write requests."""
+        for url, data in (
+            (reverse('admin:accounts_user_add'), {'email': 'forged@example.com'}),
+            (reverse('admin:auth_user_password_change', args=[self.member.pk]),
+             {'password1': 'Changed-password-123!', 'password2': 'Changed-password-123!'}),
+            (reverse('admin:auth_group_add'), {'name': 'Forged group'}),
+            (reverse('admin:teams_team_add'), {'name': 'Forged team'}),
+            (reverse('admin:accounts_user_delete', args=[self.member.pk]), {'post': 'yes'}),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.post(url, data).status_code, 403)
+        self.member.refresh_from_db()
+        self.assertTrue(self.member.check_password(PASSWORD))
+        self.assertFalse(User.objects.filter(email='forged@example.com').exists())
+        self.assertFalse(Group.objects.filter(name='Forged group').exists())
+        self.assertFalse(Team.objects.filter(name='Forged team').exists())
+
+    def test_all_group_permissions_still_cannot_grant_administrative_writes(self):
+        """Catches Django permission grants overriding the project's administrative boundary."""
+        self.group.permissions.set(Permission.objects.all())
+        self.support.groups.add(self.group)
+        for actor in (self.member, self.lead):
+            with self.subTest(actor=actor.email):
+                self.client.force_login(actor)
+                for url in (reverse('admin:accounts_user_add'), reverse('admin:auth_group_add'),
+                            reverse('admin:teams_team_add')):
+                    self.assertEqual(self.client.post(url, {'name': 'Escalated'}).status_code, 403)
+                response = self.client.get(reverse('admin:teams_team_changelist'))
+                self.assertContains(response, 'Support')
+                self.assertNotContains(response, 'Sales')
+                response = self.client.post(reverse('admin:teams_team_change', args=[self.sales.pk]),
+                                            {'name': 'Stolen', '_save': 'Save'})
+                self.assertIn(response.status_code, (302, 403, 404))
+        self.sales.refresh_from_db()
+        self.assertEqual(self.sales.name, 'Sales')
+
+
+class SuperuserTeamAdminTests(TeamScenario):
+    def test_admin_can_create_a_team_assign_groups_and_promote_a_lead(self):
+        """Catches losing group assignments or failing to persist lead promotion in Admin."""
+        self.client.login(email=self.admin.email, password=PASSWORD)
         response = self.client.post(reverse('admin:teams_team_add'), {
             'name': 'Operations', 'groups': [self.group.pk], '_save': 'Save',
         })
         self.assertEqual(response.status_code, 302)
         team = Team.objects.get(name='Operations')
         self.assertEqual(list(team.groups.all()), [self.group])
-        response = self.client.post(reverse('admin:accounts_user_change', args=[self.unassigned.pk]), {
-            'email': self.unassigned.email, 'name': self.unassigned.name,
-            'is_active': 'on', 'is_staff': 'on', 'team': team.pk,
-            'is_team_lead': 'on', '_save': 'Save',
+        response = self.client.post(reverse('admin:accounts_user_change', args=[self.available.pk]), {
+            'email': 'available@example.com', 'first_name': 'Alex', 'last_name': 'Rivera',
+            'team': team.pk, 'is_team_lead': 'on', 'is_staff': 'on', 'is_active': 'on', '_save': 'Save',
         })
         self.assertEqual(response.status_code, 302)
-        self.unassigned.refresh_from_db()
-        self.assertEqual(self.unassigned.team, team)
-        self.assertTrue(self.unassigned.is_team_lead)
-
-    def test_lead_can_login_by_email_and_view_own_team_read_only(self):
-        self.lead.set_password('test-password')
-        self.lead.save(update_fields=['password'])
-        response = self.client.post(reverse('admin:login'), {
-            'username': self.lead.email.upper(), 'password': 'test-password',
-            'next': reverse('admin:index'),
-        })
-        self.assertRedirects(response, reverse('admin:index'))
-        url = reverse('admin:teams_team_change', args=[self.team.pk])
-        self.assertEqual(self.client.get(url).status_code, 200)
-        self.assertEqual(self.client.post(url, {'name': 'Changed', '_save': 'Save'}).status_code, 403)
-        self.team.refresh_from_db()
-        self.assertEqual(self.team.name, 'Support')
-
-    def test_lead_admin_list_and_forms_are_scoped(self):
-        self.client.force_login(self.lead)
-        response = self.client.get(reverse('admin:accounts_user_changelist'))
-        self.assertContains(response, self.member.email)
-        self.assertContains(response, self.unassigned.email)
-        self.assertNotContains(response, self.other.email)
-        self.assertNotContains(response, self.customer.email)
-        self.assertEqual(self.client.get(reverse('admin:accounts_user_change', args=[self.other.pk])).status_code, 302)
-        response = self.client.get(reverse('admin:accounts_user_change', args=[self.member.pk]))
-        self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, 'name="is_superuser"')
-        self.assertNotContains(response, 'name="password"')
-
-    def test_lead_admin_membership_change_ignores_forged_privilege_fields(self):
-        self.client.force_login(self.lead)
-        response = self.client.post(reverse('admin:accounts_user_change', args=[self.unassigned.pk]), {
-            'team': self.team.pk, 'is_superuser': 'on', 'is_team_lead': 'on',
-            'email': 'hijacked@example.com', 'password': 'plain-text', '_save': 'Save',
-        })
-        self.assertEqual(response.status_code, 302)
-        self.unassigned.refresh_from_db()
-        self.assertEqual(self.unassigned.team, self.team)
-        self.assertEqual(self.unassigned.email, 'new@example.com')
-        self.assertFalse(self.unassigned.is_superuser)
-        self.assertFalse(self.unassigned.is_team_lead)
-        self.assertFalse(self.unassigned.has_usable_password())
-        response = self.client.post(reverse('admin:accounts_user_change', args=[self.unassigned.pk]), {
-            'team': '', '_save': 'Save',
-        })
-        self.assertEqual(response.status_code, 302)
-        self.unassigned.refresh_from_db()
-        self.assertIsNone(self.unassigned.team)
-
-    def test_lead_cannot_assign_other_team_through_admin(self):
-        self.client.force_login(self.lead)
-        response = self.client.post(reverse('admin:accounts_user_change', args=[self.member.pk]), {
-            'team': self.other_team.pk, '_save': 'Save',
-        })
-        self.assertEqual(response.status_code, 200)
-        self.assertFormError(response.context['adminform'].form, 'team',
-                             'Select a valid choice. That choice is not one of the available choices.')
-        self.member.refresh_from_db()
-        self.assertEqual(self.member.team, self.team)
-
-    def test_lead_cannot_change_passwords_create_users_or_manage_groups(self):
-        self.client.force_login(self.lead)
-        urls = (
-            reverse('admin:auth_user_password_change', args=[self.member.pk]),
-            reverse('admin:accounts_user_add'),
-            reverse('admin:auth_group_changelist'),
-            reverse('admin:teams_team_add'),
-        )
-        for url in urls:
-            with self.subTest(url=url):
-                self.assertEqual(self.client.get(url).status_code, 403)
-
-    def test_group_grants_cannot_escalate_account_or_team_administration(self):
-        self.group.permissions.set(Permission.objects.all())
-        self.team.groups.add(self.group)
-        self.client.force_login(self.member)
-        for url in (
-            reverse('admin:accounts_user_changelist'), reverse('admin:auth_group_changelist'),
-            reverse('admin:teams_team_add'),
-        ):
-            with self.subTest(url=url):
-                self.assertEqual(self.client.get(url).status_code, 403)
-        response = self.client.get(reverse('admin:teams_team_changelist'))
-        self.assertContains(response, self.team.name)
-        self.assertNotContains(response, self.other_team.name)
+        self.available.refresh_from_db()
+        self.assertEqual(self.available.team, team)
+        self.assertTrue(self.available.is_team_lead)
+        self.assertTrue(self.available.has_perm('teams.view_team'))
