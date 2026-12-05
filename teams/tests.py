@@ -82,6 +82,21 @@ class TeamPermissionTests(TeamScenario):
 
 
 class MembershipTests(TeamScenario):
+    def test_staff_user_belongs_to_at_most_one_team(self):
+        """Catches adding a second membership without removing the previous one."""
+        self.assertIsNone(self.available.team)
+        self.assertFalse(Team.objects.filter(members=self.available).exists())
+
+        set_membership(actor=self.admin, user=self.available, team=self.support)
+        set_membership(actor=self.admin, user=self.available, team=self.sales)
+
+        self.available.refresh_from_db()
+        self.assertTrue(self.available.is_staff)
+        self.assertEqual(self.available.team, self.sales)
+        self.assertQuerySetEqual(
+            Team.objects.filter(members=self.available), [self.sales],
+        )
+
     def test_lead_can_assign_available_staff_and_remove_ordinary_members(self):
         """Catches denying legitimate membership management or changing account roles."""
         set_membership(actor=self.lead, user=self.available, team=self.support)
