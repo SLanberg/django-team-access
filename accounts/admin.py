@@ -4,7 +4,7 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.db import transaction
 
-from teams.permissions import can_manage_membership
+from teams.permissions import can_manage_membership, has_active_team
 from teams.services import set_membership
 from teams.audit import ExplicitLogAdminMixin, actor_for_request, membership_events, record
 from .forms import AccountChangeForm, AccountCreationForm
@@ -38,7 +38,7 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
     @staticmethod
     def _is_lead(request):
         user = request.user
-        return user.is_active and user.is_staff and user.is_team_lead and bool(user.team_id)
+        return user.is_active and user.is_staff and user.is_team_lead and has_active_team(user)
 
     def has_module_permission(self, request):
         return request.user.is_superuser or self._is_lead(request)

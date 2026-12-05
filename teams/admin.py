@@ -5,6 +5,7 @@ from django.contrib.auth.models import Group
 from django.db.models import Prefetch
 
 from .models import Team
+from .permissions import has_active_team
 from .audit import ExplicitLogAdminMixin, actor_for_request, record
 
 
@@ -66,7 +67,7 @@ class TeamAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
         if request.user.is_superuser:
             return True
         return bool(
-            request.user.is_staff and request.user.team_id
+            request.user.is_staff and has_active_team(request.user)
             and (request.user.is_team_lead or request.user.has_perm('teams.view_team'))
             and (obj is None or obj.pk == request.user.team_id)
         )

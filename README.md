@@ -135,6 +135,11 @@ alone do not enforce ownership of individual records.
 existing sessions. Use `is_active=False` to deactivate staff. Deleting a team
 with members is prevented; reassign its members first.
 
+Deactivating a team immediately revokes permissions inherited through its groups
+and its leads’ team management access, including in existing sessions. Memberships
+and group assignments remain available for reactivation. Historical audit team
+names remain unchanged. Independent superuser access is unaffected.
+
 ## Admin action history
 
 Superusers can open **Administration → Log entries** in Django Admin

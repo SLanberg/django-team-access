@@ -4,6 +4,12 @@ from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import Permission
 from django.db.models import Q
 
+from .models import Team
+
+
+def has_active_team(user):
+    return bool(user.team_id and Team.objects.filter(pk=user.team_id, is_active=True).exists())
+
 
 def can_manage_membership(actor, user, team):
     if not actor.is_authenticated or not actor.is_active or actor.is_blocked:
@@ -11,7 +17,7 @@ def can_manage_membership(actor, user, team):
     if actor.is_superuser:
         return True
     return bool(
-        actor.is_staff and actor.is_team_lead and actor.team_id
+        actor.is_staff and actor.is_team_lead and has_active_team(actor)
         and user.is_staff and not user.is_superuser and not user.is_team_lead
         and user.pk != actor.pk
         and user.team_id in (None, actor.team_id)
@@ -38,7 +44,9 @@ class TeamPermissionBackend(ModelBackend):
         if user_obj.is_superuser:
             permissions = Permission.objects.all()
         elif user_obj.team_id:
-            permissions = Permission.objects.filter(group__teams__pk=user_obj.team_id)
+            permissions = Permission.objects.filter(
+                group__teams__pk=user_obj.team_id, group__teams__is_active=True,
+            )
         else:
             return set()
         return {
@@ -76,7 +84,7 @@ class TeamPermissionBackend(ModelBackend):
             raise TypeError('Permission must be a string or Permission instance.')
         if obj is not None:
             return User.objects.none()
-        matches = Q(is_staff=True, team__groups__permissions__in=permissions)
+        matches = Q(is_staff=True, team__is_active=True, team__groups__permissions__in=permissions)
         if include_superusers:
             matches |= Q(is_superuser=True)
         queryset = User.objects.filter(matches, is_blocked=False)
