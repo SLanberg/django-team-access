@@ -49,17 +49,22 @@ selection does not remove data from databases that already contain users.
 ## Staging users and teams
 
 In staging only, running `.venv/bin/python manage.py migrate` automatically creates seven users
-and two teams. One administrator plus two leads and four members totals seven.
+and two teams. Each team is linked to its sample group: **Tech Support Agents**
+and **Operations Coordinators**, respectively. Both groups grant `accounts.view_user` and `teams.view_team`; Operations
+also grants `admin.view_logentry` for audit review. Existing Admin restrictions
+still apply: these grants do not unlock the restricted Users or audit-log screens.
+users receive no direct group assignments. Production receives no sample groups.
+One administrator plus two leads and four members totals seven.
 
 | Role | Name | Email | Team |
 | --- | --- | --- | --- |
 | Administrator | Marla Singer | marla.singer@fightclub.example | — |
-| Lead | Tyler Durden | tyler.durden@fightclub.example | Team A |
-| Member | Robert Paulson | robert.paulson@fightclub.example | Team A |
-| Member | Angel Face | angel.face@fightclub.example | Team A |
-| Lead | Edward Norton | narrator@fightclub.example | Team B |
-| Member | Richard Chesler | richard.chesler@fightclub.example | Team B |
-| Member | Raymond Hessel | lou@fightclub.example | Team B |
+| Lead | Tyler Durden | tyler.durden@fightclub.example | Tech Support |
+| Member | Robert Paulson | robert.paulson@fightclub.example | Tech Support |
+| Member | Angel Face | angel.face@fightclub.example | Tech Support |
+| Lead | Edward Norton | narrator@fightclub.example | Operations Team |
+| Member | Richard Chesler | richard.chesler@fightclub.example | Operations Team |
+| Member | Raymond Hessel | lou@fightclub.example | Operations Team |
 
 These accounts start with unusable passwords. Set a password for each account
 you want to sign in with, for example:
@@ -70,9 +75,9 @@ you want to sign in with, for example:
 
 The data migration preserves existing users with matching emails (case
 insensitive) and teams with matching names. A follow-up migration assigns the
-Narrator to lead Team B and makes Marla Singer the administrator, preserving
+Narrator to lead Operations Team and makes Marla Singer the administrator, preserving
 their passwords and other account details. The next migration splits display
-names into required first and last names, renames the Team B lead to Edward
+names into required first and last names, renames the Operations Team lead to Edward
 Norton and Lou to Raymond Hessel, and preserves their login emails. Existing
 single-word names receive `Unknown` as the last name; edit it in Admin. Rolling back these migrations keeps the data to
 avoid deleting accounts that may have been used or edited.
@@ -130,11 +135,81 @@ alone do not enforce ownership of individual records.
 existing sessions. Use `is_active=False` to deactivate staff. Deleting a team
 with members is prevented; reassign its members first.
 
+## Admin action history
+
+Superusers can open **Administration → Log entries** in Django Admin
+(`/admin/auditlog/logentry/`). The read-only list shows the time, acting staff
+email, historical team name, action, object type, and object. Search by email,
+team name, or object, filter by action, date, or team, and open an entry for its
+details. The existing object History links and Recent actions panel use these
+same permanent records.
+
+The authoritative model is `auditlog.LogEntry`, with these value fields:
+`user_email`, nullable `team_name`, `action`, `object_repr`, nullable `object_id`,
+JSON `changes`, and `created_at`. It has no foreign keys. Object type is stored
+as a string inside `changes`, so object IDs remain distinguishable across models
+without linking to mutable content types. Exporting requires no joins.
+
+Actor email and team are frozen before the action changes application data.
+Renaming, moving, or deleting a user or team never updates earlier snapshots;
+deleting the affected object never removes its history. Actors without a team
+have a null `team_name`.
+
+A data migration copies existing Django admin logs, preserving actions, affected
+objects, timestamps, and original messages. Those rows show **Not recorded** for
+historical email and null for historical team: those values were never captured.
+The currently known email is retained only in migration details, explicitly
+labeled `actor_email_at_import`. Legacy records remain independent after their
+original users or objects are deleted. The import migration is irreversible to
+avoid discarding historical records on rollback. Django's built-in log table is
+no longer written to or used by the audit screens.
+
+The following explicit actions are recorded:
+
+- Teams: `CREATE`, `UPDATE` (name or description), `DEACTIVATE`,
+  `LINK_GROUP`, and `UNLINK_GROUP` (one entry per affected group).
+- Membership: `ADD_MEMBER`, `REMOVE_MEMBER`, `ASSIGN_LEAD`, and `REMOVE_LEAD`.
+  Moving between teams records removal from the old team and addition to the new
+  team. Membership-only edits do not also record `UPDATE`.
+- Staff: `VIEW` when an authorized user successfully opens a staff profile,
+  `UPDATE` for other profile edits (including password changes), and `ACTIVATE`
+  or `DEACTIVATE` for account status changes. Password values and hashes are
+  never included in the log.
+- Superuser object history: `VIEW` for successful individual detail/change pages
+  across every currently registered model (users, teams, groups, and log entries),
+  `CREATE` for successful additions, `UPDATE` for changed saves, and `DELETE`
+  for successful deletions. Bulk deletion records one entry per selected object.
+  The log-entry admin remains read-only; opening an entry records just one `VIEW`
+  and does not recursively log the creation of that audit record.
+
+Each applicable event produces one entry, so a save that changes both a profile
+name and its membership produces separate `UPDATE` and membership entries.
+Specific membership, lead, activation, deactivation, and group-link events take
+precedence over a generic `UPDATE` for the same change; they are not duplicated.
+Unchanged saves, invalid forms, denied requests, changelists, searches, filters,
+pagination, object-history lists, delete confirmations, login, static requests,
+and ordinary automated model operations produce no entries.
+The membership service records explicitly authorized membership commands, too.
+Write events share the business operation's transaction and roll back with it.
+Deletion of the acting account, individually or in a bulk action, also preserves
+all audit entries because snapshots have no relationship to that account.
+
+Teams have an **Is active** checkbox. Clearing it records `DEACTIVATE` and only
+marks the team inactive; it does not change membership or permissions. Re-enabling
+a team records a generic `UPDATE`, with no separate team `ACTIVATE` event.
+
+Run the focused audit scenarios with:
+
+```sh
+.venv/bin/python manage.py test auditlog teams.test_audit
+```
+
 ## Project layout
 
 ```text
 config/             Project settings and URL routing
 accounts/           Custom User, manager, forms, admin, migrations, tests
+auditlog/           Independent audit snapshots, admin, history templates, migrations, tests
 teams/
     models.py       Team and assigned Django groups
     permissions.py  Team permission backend and membership authorization
@@ -169,7 +244,7 @@ Run the project checks and full test suite (including the browser test):
 
 ```sh
 .venv/bin/python manage.py check
-.venv/bin/python manage.py test accounts teams
+.venv/bin/python manage.py test accounts teams auditlog
 .venv/bin/python manage.py makemigrations --check --dry-run
 ```
 

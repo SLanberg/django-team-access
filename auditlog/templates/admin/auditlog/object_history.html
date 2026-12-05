@@ -1,0 +1,47 @@
+{% extends "admin/object_history.html" %}
+{% load i18n %}
+
+{% block content %}
+<div id="content-main">
+<div id="change-history" class="module">
+{% if action_list %}
+<table>
+  <thead><tr>
+    <th scope="col">{% translate 'Date/time' %}</th>
+    <th scope="col">{% translate 'User' %}</th>
+    <th scope="col">{% translate 'Team' %}</th>
+    <th scope="col">{% translate 'Action' %}</th>
+    <th scope="col">{% translate 'Changes' %}</th>
+  </tr></thead>
+  <tbody>
+  {% for entry in action_list %}
+    <tr>
+      <th scope="row">{{ entry.created_at|date:"DATETIME_FORMAT" }}</th>
+      <td>{{ entry.user_email }}</td>
+      <td>{{ entry.team_name|default_if_none:"—" }}</td>
+      <td>{{ entry.action }}</td>
+      <td>{{ entry.changes }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="paginator">
+  {% if pagination_required %}
+    {% for i in page_range %}
+      {% if i == action_list.paginator.ELLIPSIS %}
+        {{ i }}
+      {% elif i == action_list.number %}
+        <span class="this-page">{{ i }}</span>
+      {% else %}
+        <a href="?{{ page_var }}={{ i }}">{{ i }}</a>
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+  {{ action_list.paginator.count }} {% translate 'entries' %}
+</p>
+{% else %}
+<p>{% translate 'No recorded history for this object.' %}</p>
+{% endif %}
+</div>
+</div>
+{% endblock %}

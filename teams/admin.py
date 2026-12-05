@@ -5,13 +5,46 @@ from django.contrib.auth.models import Group
 from django.db.models import Prefetch
 
 from .models import Team
+from .audit import ExplicitLogAdminMixin, actor_for_request, record
 
 
 @admin.register(Team)
-class TeamAdmin(admin.ModelAdmin):
-    list_display = ('id', 'name', 'team_leads')
+class TeamAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
+    audit_handles_create = True
+    audit_handles_update = True
+    list_display = ('id', 'name', 'team_leads', 'is_active')
     search_fields = ('name',)
     filter_horizontal = ('groups',)
+
+    def save_model(self, request, obj, form, change):
+        previous = Team.objects.select_for_update().get(pk=obj.pk) if change else None
+        form.audit_previous_team = previous
+        form.audit_previous_groups = set(previous.groups.values_list('pk', flat=True)) if previous else set()
+        super().save_model(request, obj, form, change)
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        obj = form.instance
+        previous = form.audit_previous_team
+        if previous is None:
+            record(actor_for_request(request), obj, 'CREATE')
+        else:
+            changes = {
+                field: {'before': getattr(previous, field), 'after': getattr(obj, field)}
+                for field in ('name', 'description')
+                if getattr(previous, field) != getattr(obj, field)
+            }
+            if not previous.is_active and obj.is_active:
+                changes['is_active'] = {'before': False, 'after': True}
+            if changes:
+                record(actor_for_request(request), obj, 'UPDATE', changes=changes)
+            if previous.is_active and not obj.is_active:
+                record(actor_for_request(request), obj, 'DEACTIVATE')
+        current_groups = set(obj.groups.values_list('pk', flat=True))
+        for group_id in sorted(current_groups - form.audit_previous_groups):
+            record(actor_for_request(request), obj, 'LINK_GROUP', group_id=group_id)
+        for group_id in sorted(form.audit_previous_groups - current_groups):
+            record(actor_for_request(request), obj, 'UNLINK_GROUP', group_id=group_id)
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request).prefetch_related(
@@ -55,7 +88,7 @@ admin.site.unregister(Group)
 
 
 @admin.register(Group)
-class SuperuserGroupAdmin(GroupAdmin):
+class SuperuserGroupAdmin(ExplicitLogAdminMixin, GroupAdmin):
     def has_module_permission(self, request):
         return request.user.is_superuser
 

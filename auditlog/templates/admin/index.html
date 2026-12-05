@@ -1,0 +1,25 @@
+{% extends "admin/index.html" %}
+{% load i18n auditlog_tags %}
+
+{% block sidebar %}
+{% if user.is_superuser %}
+<div id="content-related">
+  <div class="module" id="recent-actions-module">
+    <h2>{% translate 'Recent actions' %}</h2>
+    {% recent_audit_entries user as entries %}
+    {% if entries %}
+    <ul class="actionlist">
+      {% for entry in entries %}
+      <li>
+        <a href="{% url 'admin:auditlog_logentry_change' entry.pk %}">{{ entry.action }}: {{ entry.object_repr }}</a>
+        <br><span class="mini quiet">{{ entry.user_email }}{% if entry.team_name %} · {{ entry.team_name }}{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p>{% translate 'No recorded actions.' %}</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

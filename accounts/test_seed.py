@@ -29,16 +29,51 @@ print(json.dumps({
               for u in User.objects.order_by('email')],
 }))
 ''')
-        self.assertEqual(report['teams'], ['Team A', 'Team B'])
+        self.assertEqual(report['teams'], ['Operations Team', 'Tech Support'])
         self.assertEqual(report['users'], [
-            ['angel.face@fightclub.example', 'Angel', 'Face', 'Team A', False, False, True, True, False],
-            ['lou@fightclub.example', 'Raymond', 'Hessel', 'Team B', False, False, True, True, False],
+            ['angel.face@fightclub.example', 'Angel', 'Face', 'Tech Support', False, False, True, True, False],
+            ['lou@fightclub.example', 'Raymond', 'Hessel', 'Operations Team', False, False, True, True, False],
             ['marla.singer@fightclub.example', 'Marla', 'Singer', None, True, False, True, True, False],
-            ['narrator@fightclub.example', 'Edward', 'Norton', 'Team B', False, True, True, True, False],
-            ['richard.chesler@fightclub.example', 'Richard', 'Chesler', 'Team B', False, False, True, True, False],
-            ['robert.paulson@fightclub.example', 'Robert', 'Paulson', 'Team A', False, False, True, True, False],
-            ['tyler.durden@fightclub.example', 'Tyler', 'Durden', 'Team A', False, True, True, True, False],
+            ['narrator@fightclub.example', 'Edward', 'Norton', 'Operations Team', False, True, True, True, False],
+            ['richard.chesler@fightclub.example', 'Richard', 'Chesler', 'Operations Team', False, False, True, True, False],
+            ['robert.paulson@fightclub.example', 'Robert', 'Paulson', 'Tech Support', False, False, True, True, False],
+            ['tyler.durden@fightclub.example', 'Tyler', 'Durden', 'Tech Support', False, True, True, True, False],
         ])
+
+
+    def test_seed_groups_grant_team_permissions_without_direct_user_assignment(self):
+        """Catches missing group links, missing grants, or seeding direct user groups."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from teams.models import Team
+call_command('migrate', verbosity=0)
+print(json.dumps({
+    'groups': list(Group.objects.order_by('name').values_list('name', flat=True)),
+    'grants': {g.name: sorted(g.permissions.values_list('content_type__app_label', 'codename')) for g in Group.objects.all()},
+    'teams': [[t.name, list(t.groups.values_list('name', flat=True))]
+              for t in Team.objects.order_by('name')],
+    'staff': [[u.email, u.has_perm('teams.view_team'), u.has_perm('teams.change_team'), u.groups.count()]
+              for u in get_user_model().objects.filter(is_superuser=False).order_by('email')],
+}))
+''')
+        self.assertEqual(report['groups'], ['Operations Coordinators', 'Tech Support Agents'])
+        self.assertEqual(report['teams'], [
+            ['Operations Team', ['Operations Coordinators']],
+            ['Tech Support', ['Tech Support Agents']],
+        ])
+        self.assertEqual(report['grants'], {
+            'Tech Support Agents': [['accounts', 'view_user'], ['teams', 'view_team']],
+            'Operations Coordinators': [
+                ['accounts', 'view_user'], ['admin', 'view_logentry'], ['teams', 'view_team'],
+            ],
+        })
+        self.assertEqual(len(report['staff']), 6)
+        for email, can_view, can_change, direct_groups in report['staff']:
+            with self.subTest(email=email):
+                self.assertEqual([can_view, can_change, direct_groups], [True, False, 0])
 
     def test_seed_preserves_matching_existing_account_and_team(self):
         """Catches case-sensitive duplicate seeding or overwriting an existing password and profile."""
@@ -62,7 +97,7 @@ call_command('migrate', verbosity=0)
 user = get_user_model().objects.get(pk=old_id)
 print(json.dumps({
     'matching_users': get_user_model().objects.filter(email__iexact='tyler.durden@fightclub.example').count(),
-    'team_preserved': Team.objects.get(name='Team A').pk == team_id,
+    'team_preserved': Team.objects.get(name='Tech Support').pk == team_id,
     'name': user.get_full_name(), 'password': user.password,
     'active': user.is_active, 'lead': user.is_team_lead, 'team_preserved_on_user': user.team_id == team_id,
 }))
@@ -96,7 +131,7 @@ print(json.dumps([[u.email, u.pk == ids[u.email], u.password, u.is_active, u.is_
 ''')
         self.assertEqual(report, [
             ['marla.singer@fightclub.example', True, '!preserve-edited-password', False, True, False, None],
-            ['narrator@fightclub.example', True, '!preserve-edited-password', False, False, True, 'Team B'],
+            ['narrator@fightclub.example', True, '!preserve-edited-password', False, False, True, 'Operations Team'],
         ])
 
     def test_legacy_names_are_split_without_changing_logins_or_passwords(self):

@@ -2,15 +2,18 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
+from django.db import transaction
 
 from teams.permissions import can_manage_membership
 from teams.services import set_membership
+from teams.audit import ExplicitLogAdminMixin, actor_for_request, membership_events, record
 from .forms import AccountChangeForm, AccountCreationForm
 from .models import User
 
 
 @admin.register(User)
-class AccountAdmin(UserAdmin):
+class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
+    audit_handles_update = True
     form = AccountChangeForm
     add_form = AccountCreationForm
     list_display = ('id', 'email', 'first_name', 'last_name', 'team', 'is_team_lead', 'is_staff', 'is_active', 'is_blocked')
@@ -94,11 +97,39 @@ class AccountAdmin(UserAdmin):
 
     def save_model(self, request, obj, form, change):
         if request.user.is_superuser:
+            previous = User.objects.select_for_update().get(pk=obj.pk) if change else None
             super().save_model(request, obj, form, change)
+            membership_events(actor_for_request(request), obj, previous.team_id if previous else None,
+                              previous.is_team_lead if previous else False)
+            if previous:
+                is_staff_profile = previous.is_staff or obj.is_staff
+                if is_staff_profile and previous.is_active != obj.is_active:
+                    record(actor_for_request(request), obj, 'ACTIVATE' if obj.is_active else 'DEACTIVATE')
+                changes = {
+                    field: {'before': getattr(previous, field), 'after': getattr(obj, field)}
+                    for field in ('email', 'first_name', 'last_name', 'is_staff', 'is_superuser', 'is_blocked')
+                    if getattr(previous, field) != getattr(obj, field)
+                }
+                if not is_staff_profile and previous.is_active != obj.is_active:
+                    changes['is_active'] = {'before': previous.is_active, 'after': obj.is_active}
+                # Password contents must never enter the audit log.
+                if previous.password != obj.password:
+                    changes['password'] = {'changed': True}
+                if changes:
+                    record(actor_for_request(request), obj, 'UPDATE', changes=changes)
         else:
             set_membership(actor=request.user, user=obj, team=obj.team)
 
+    @transaction.atomic
     def user_change_password(self, request, id, form_url=''):
         if not request.user.is_superuser:
             raise PermissionDenied('Only superusers may change another user’s password.')
-        return super().user_change_password(request, id, form_url)
+        obj = self.get_object(request, id)
+        actor_for_request(request)
+        old_password = obj.password if obj else None
+        response = super().user_change_password(request, id, form_url)
+        if request.method == 'POST' and response.status_code == 302 and obj:
+            obj.refresh_from_db()
+            if old_password != obj.password:
+                record(actor_for_request(request), obj, 'UPDATE', changes={'password': {'changed': True}})
+        return response
