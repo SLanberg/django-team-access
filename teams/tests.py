@@ -256,6 +256,69 @@ class LeadAdminTests(TeamScenario):
 
 
 class SuperuserTeamAdminTests(TeamScenario):
+    def test_leads_and_members_with_change_permission_cannot_edit_team_descriptions(self):
+        """Catches granted change permissions allowing forged edits through a viewable page."""
+        self.support.description = 'Original support description.'
+        self.support.save(update_fields=['description'])
+        self.group.permissions.set(Permission.objects.all())
+        self.support.groups.add(self.group)
+        url = reverse('admin:teams_team_change', args=[self.support.pk])
+
+        for actor in (self.lead, self.member):
+            with self.subTest(actor=actor.email):
+                self.client.force_login(actor)
+                self.assertTrue(actor.has_perm('teams.change_team'))
+                self.assertContains(self.client.get(url), 'Original support description.')
+                response = self.client.post(url, {
+                    'name': self.support.name,
+                    'description': 'Unauthorized replacement.',
+                    'groups': [self.group.pk],
+                    '_save': 'Save',
+                })
+                self.assertEqual(response.status_code, 403)
+                self.support.refresh_from_db()
+                self.assertEqual(self.support.description, 'Original support description.')
+
+    def test_superuser_can_create_and_edit_a_team_with_a_description(self):
+        """Catches a missing description input or saves silently discarding its value."""
+        self.client.force_login(self.admin)
+        url = reverse('admin:teams_team_add')
+        self.assertContains(self.client.get(url), 'name="description"')
+        response = self.client.post(url, {
+            'name': 'Customer success', 'description': 'Help customers.\nResolve requests.',
+            '_save': 'Save',
+        })
+        self.assertEqual(response.status_code, 302)
+        team = Team.objects.get(name='Customer success')
+        self.assertEqual(team.description, 'Help customers.\nResolve requests.')
+        response = self.client.post(reverse('admin:teams_team_change', args=[team.pk]), {
+            'name': 'Customer support', 'description': 'Handle support requests.', '_save': 'Save',
+        })
+        self.assertEqual(response.status_code, 302)
+        team.refresh_from_db()
+        self.assertEqual(team.name, 'Customer support')
+        self.assertEqual(team.description, 'Handle support requests.')
+
+    def test_non_superusers_cannot_create_teams_even_with_group_permissions(self):
+        """Catches permission grants or forged POSTs bypassing superuser-only creation."""
+        self.group.permissions.set(Permission.objects.all())
+        self.support.groups.add(self.group)
+        for actor in (self.lead, self.member, self.available, self.customer, None):
+            with self.subTest(actor=str(actor)):
+                self.client.logout()
+                if actor is not None:
+                    self.client.force_login(actor)
+                url = reverse('admin:teams_team_add')
+                for response in (
+                    self.client.get(url),
+                    self.client.post(url, {
+                        'name': 'Unauthorized team', 'description': 'Forged description',
+                        '_save': 'Save',
+                    }),
+                ):
+                    self.assertEqual(response.status_code, 403 if actor and actor.is_staff else 302)
+                self.assertFalse(Team.objects.filter(name='Unauthorized team').exists())
+
     def test_admin_can_create_a_team_assign_groups_and_promote_a_lead(self):
         """Catches losing group assignments or failing to persist lead promotion in Admin."""
         self.client.login(email=self.admin.email, password=PASSWORD)

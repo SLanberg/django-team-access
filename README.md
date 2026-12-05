@@ -109,7 +109,9 @@ The requested user fields are `id` (BigAutoField), `email` (unique EmailField),
 case insensitive. The model also includes `team`, `is_team_lead`, and Django's
 inherited `last_login`, `groups`, and `user_permissions` fields.
 
-`teams.Team` has a unique name and assigned Django groups. Each staff member may
+`teams.Team` has a unique name, an optional description, and assigned Django groups.
+Only superusers can create teams or edit their names and descriptions in Admin.
+Each staff member may
 belong to one team; a team may have multiple leads. Staff without a team are
 available for assignment and have no team permissions. Leads cannot move members
 between teams, manage other leads, create accounts, change passwords, or edit
