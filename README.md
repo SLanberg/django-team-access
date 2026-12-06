@@ -105,7 +105,7 @@ and admin rather than creating separate models for each role.
 | --- | --- | --- |
 | Superuser | `is_superuser=True`, `is_staff=True` | Full administration, including users, teams, groups, and lead assignments |
 | Team Lead | Staff user with `team` and `is_team_lead=True` | Assign unassigned staff to own team and remove ordinary members from own team |
-| Team Member | Staff user with `team` | Permissions inherited from the team's assigned Django groups |
+| Team Member | Staff user with `team` | Team group permissions plus personal extra permissions |
 | Customer | `is_staff=False`, no team | Can authenticate when active and unblocked; cannot enter Admin |
 
 The requested user fields are `id` (BigAutoField), `email` (unique EmailField),
@@ -118,14 +118,30 @@ inherited `last_login`, `groups`, and `user_permissions` fields.
 Only superusers can create teams or edit their names and descriptions in Admin.
 Each staff member may
 belong to one team; a team may have multiple leads. Staff without a team are
-available for assignment and have no team permissions. Leads cannot move members
+available for assignment and have no team permissions, but retain personal extras. Leads cannot move members
 between teams, manage other leads, create accounts, change passwords, or edit
 status, permissions, or groups. Only superusers can do those administrative tasks.
 Leads manage membership in Admin's Users section by changing the Team field.
 
 The authentication backend reads permissions directly from the team's groups;
-there is no copying of groups onto users. Direct user group/permission grants
-inherited from PermissionsMixin are intentionally unused and hidden in Admin.
+there is no copying of team groups onto users. Staff access is the union of active
+team group permissions and personal extra permissions (`user_permissions`). Only
+superusers can edit extras in the account form. The selector shows all permissions. Those provided by the selected active team
+appear in the Chosen column, marked “added through teams”, and cannot be removed
+from the user form. They are not saved as personal grants. Existing
+personal grants remain editable, including overlaps, and survive team changes.
+Save team changes to refresh the labels. Removing one source
+does not revoke access still provided by another. Customers and inactive staff
+receive no permissions from either source.
+
+Migration `accounts.0007` runs in production and staging. It copies all permissions
+from each staff user's existing direct groups into personal extras, preserving
+existing personal grants and team overlaps. Inactive staff are included so their
+grants remain available on reactivation. Legacy user-group links remain stored
+but are no longer used for authorization or exposed for editing. Future changes
+to those legacy groups do not change the copied personal grants. Permission
+checks, asynchronous checks, and user permission lookups include personal extras.
+Changes to extras through Admin are recorded in the account audit history.
 Group permission grants do not override the administrative restrictions above.
 Future app views should check `user.has_perm(...)`; row-level access must be
 scoped explicitly, as done in the teams/accounts admin. Django model permissions

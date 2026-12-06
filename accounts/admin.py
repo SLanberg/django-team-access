@@ -26,12 +26,13 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
         (None, {'fields': ('id', 'email', 'first_name', 'last_name', 'password')}),
         ('Status', {'fields': ('is_staff', 'is_active', 'is_blocked', 'is_superuser')}),
         ('Team', {'fields': ('team', 'is_team_lead')}),
+        ('Extra permissions', {'fields': ('user_permissions',)}),
         ('Dates', {'fields': ('created_at', 'last_login')}),
     )
     add_fieldsets = (
         (None, {'classes': ('wide',), 'fields': (
             'email', 'first_name', 'last_name', 'password1', 'password2', 'is_staff', 'is_active',
-            'is_blocked', 'is_superuser', 'team', 'is_team_lead',
+            'is_blocked', 'is_superuser', 'team', 'is_team_lead', 'user_permissions',
         )}),
     )
 
@@ -97,6 +98,7 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
 
     def save_model(self, request, obj, form, change):
         if request.user.is_superuser:
+            form.audit_previous_permissions = set(obj.user_permissions.values_list('pk', flat=True)) if change else set()
             previous = User.objects.select_for_update().get(pk=obj.pk) if change else None
             super().save_model(request, obj, form, change)
             membership_events(actor_for_request(request), obj, previous.team_id if previous else None,
@@ -119,6 +121,16 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
                     record(actor_for_request(request), obj, 'UPDATE', changes=changes)
         else:
             set_membership(actor=request.user, user=obj, team=obj.team)
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        if request.user.is_superuser:
+            before = form.audit_previous_permissions
+            after = set(form.instance.user_permissions.values_list('pk', flat=True))
+            if before != after:
+                record(actor_for_request(request), form.instance, 'UPDATE', changes={
+                    'user_permissions': {'before': sorted(before), 'after': sorted(after)},
+                })
 
     @transaction.atomic
     def user_change_password(self, request, id, form_url=''):

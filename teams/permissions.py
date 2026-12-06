@@ -26,14 +26,22 @@ def can_manage_membership(actor, user, team):
 
 
 class TeamPermissionBackend(ModelBackend):
-    """Use Django permissions through team groups, without copying memberships."""
+    """Combine team group permissions with personal staff permissions."""
 
     def user_can_authenticate(self, user):
         return super().user_can_authenticate(user) and not user.is_blocked
 
     def get_user_permissions(self, user_obj, obj=None):
-        # Individual user grants are intentionally not used by this project.
-        return set()
+        if (
+            obj is not None or not user_obj.is_authenticated
+            or not self.user_can_authenticate(user_obj) or not user_obj.is_staff
+        ):
+            return set()
+        return {
+            f'{app}.{code}' for app, code in user_obj.user_permissions.values_list(
+                'content_type__app_label', 'codename'
+            )
+        }
 
     def get_group_permissions(self, user_obj, obj=None):
         if (
@@ -57,16 +65,16 @@ class TeamPermissionBackend(ModelBackend):
 
     def get_all_permissions(self, user_obj, obj=None):
         # Read current assignments so removing a group takes effect immediately.
-        return self.get_group_permissions(user_obj, obj)
+        return self.get_group_permissions(user_obj, obj) | self.get_user_permissions(user_obj, obj)
 
     async def aget_user_permissions(self, user_obj, obj=None):
-        return self.get_user_permissions(user_obj, obj)
+        return await sync_to_async(self.get_user_permissions)(user_obj, obj)
 
     async def aget_group_permissions(self, user_obj, obj=None):
         return await sync_to_async(self.get_group_permissions)(user_obj, obj)
 
     async def aget_all_permissions(self, user_obj, obj=None):
-        return await self.aget_group_permissions(user_obj, obj)
+        return await sync_to_async(self.get_all_permissions)(user_obj, obj)
 
     def with_perm(self, perm, is_active=True, include_superusers=True, obj=None):
         User = get_user_model()
@@ -84,7 +92,10 @@ class TeamPermissionBackend(ModelBackend):
             raise TypeError('Permission must be a string or Permission instance.')
         if obj is not None:
             return User.objects.none()
-        matches = Q(is_staff=True, team__is_active=True, team__groups__permissions__in=permissions)
+        matches = Q(is_staff=True) & (
+            Q(team__is_active=True, team__groups__permissions__in=permissions)
+            | Q(user_permissions__in=permissions)
+        )
         if include_superusers:
             matches |= Q(is_superuser=True)
         queryset = User.objects.filter(matches, is_blocked=False)

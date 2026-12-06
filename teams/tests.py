@@ -54,14 +54,50 @@ class TeamPermissionTests(TeamScenario):
         self.assertFalse(self.member.has_perm('teams.view_team'))
         self.assertTrue(self.member.is_staff)
 
-    def test_direct_grants_do_not_give_customers_or_staff_team_permissions(self):
-        """Catches falling back to Django's direct user or user-group permissions."""
-        for user in (self.customer, self.member, self.available):
-            with self.subTest(user=user.email):
-                user.groups.add(self.group)
-                user.user_permissions.add(self.permission)
-                self.assertFalse(user.has_perm('teams.view_team'))
-                self.assertFalse(async_to_sync(user.ahas_perm)('teams.view_team'))
+    def test_personal_extras_survive_team_changes_and_revoke_immediately(self):
+        """Catches ignoring extras, leaking them to teammates, or caching removed grants."""
+        self.member.user_permissions.add(self.permission)
+        self.assertTrue(self.member.has_perm('teams.view_team'))
+        self.assertTrue(async_to_sync(self.member.ahas_perm)('teams.view_team'))
+        self.assertFalse(self.lead.has_perm('teams.view_team'))
+        set_membership(actor=self.admin, user=self.member, team=self.sales)
+        self.member.refresh_from_db()
+        self.assertTrue(self.member.has_perm('teams.view_team'))
+        self.member.user_permissions.remove(self.permission)
+        self.assertFalse(self.member.has_perm('teams.view_team'))
+        self.assertFalse(async_to_sync(self.member.ahas_perm)('teams.view_team'))
+
+    def test_overlap_retains_access_until_both_sources_are_removed(self):
+        """Catches treating removal of one source as removal of effective access."""
+        self.support.groups.add(self.group)
+        self.member.user_permissions.add(self.permission)
+        self.member.user_permissions.clear()
+        self.assertTrue(self.member.has_perm('teams.view_team'))
+        self.member.user_permissions.add(self.permission)
+        self.support.is_active = False
+        self.support.save()
+        self.assertTrue(self.member.has_perm('teams.view_team'))
+        self.assertIn(self.member, User.objects.with_perm('teams.view_team'))
+        self.member.user_permissions.clear()
+        self.assertFalse(self.member.has_perm('teams.view_team'))
+
+    def test_personal_grants_work_without_a_team_but_not_for_customers_or_inactive_staff(self):
+        """Catches requiring a team for extras or granting access to ineligible accounts."""
+        for user in (self.available, self.customer):
+            user.user_permissions.add(self.permission)
+        self.assertTrue(self.available.has_perm('teams.view_team'))
+        self.assertIn(self.available, User.objects.with_perm('teams.view_team'))
+        self.assertFalse(self.customer.has_perm('teams.view_team'))
+        self.assertNotIn(self.customer, User.objects.with_perm('teams.view_team'))
+        self.available.is_active = False
+        self.available.save()
+        self.assertFalse(self.available.has_perm('teams.view_team'))
+        self.assertNotIn(self.available, User.objects.with_perm('teams.view_team'))
+
+    def test_legacy_group_links_do_not_grant_new_access_after_conversion(self):
+        """Catches accidentally keeping a second, hidden live group assignment mechanism."""
+        self.available.groups.add(self.group)
+        self.assertFalse(self.available.has_perm('teams.view_team'))
 
     def test_permission_lookup_returns_only_eligible_accounts(self):
         """Catches listing inactive, unrelated, or directly granted users as authorized."""
@@ -271,6 +307,46 @@ class LeadAdminTests(TeamScenario):
 
 
 class SuperuserTeamAdminTests(TeamScenario):
+    def test_superuser_sees_team_permissions_but_can_only_add_personal_extras(self):
+        """Catches hidden team permissions, duplicate grants, discarded saves, and unaudited changes."""
+        from auditlog.models import LogEntry
+        extra = Permission.objects.get(content_type__app_label='teams', codename='change_team')
+        self.support.groups.add(self.group, Group.objects.create(name='Empty group'))
+        self.client.force_login(self.admin)
+        url = reverse('admin:accounts_user_change', args=[self.member.pk])
+        response = self.client.get(url)
+        choices = response.context['adminform'].form.fields['user_permissions'].queryset
+        self.assertIn(self.permission, choices)
+        self.assertContains(response, "(added through teams)")
+        self.assertIn(extra, choices)
+        data = {
+            'email': self.member.email, 'first_name': 'Alex', 'last_name': 'Rivera',
+            'is_staff': 'on', 'is_active': 'on', 'team': self.support.pk,
+            'user_permissions': [extra.pk], '_save': 'Save',
+        }
+        forged = {**data, 'user_permissions': [self.permission.pk]}
+        rejected = self.client.post(url, forged)
+        self.assertEqual(rejected.status_code, 200)
+        self.assertIn('user_permissions', rejected.context['adminform'].form.errors)
+        self.assertFalse(self.member.user_permissions.exists())
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertTrue(self.member.has_perm('teams.change_team'))
+        self.assertFalse(self.lead.has_perm('teams.change_team'))
+        self.assertTrue(LogEntry.objects.filter(
+            object_id=str(self.member.pk), action='UPDATE',
+            changes__changes__user_permissions__after=[extra.pk],
+        ).exists())
+        # An existing overlap must remain editable and survive an ordinary save.
+        self.member.user_permissions.add(self.permission)
+        response = self.client.get(url)
+        self.assertIn(self.permission, response.context['adminform'].form.fields['user_permissions'].queryset)
+        data['user_permissions'] = [extra.pk, self.permission.pk]
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        data['user_permissions'] = []
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.assertFalse(self.member.has_perm('teams.change_team'))
+        self.assertTrue(self.member.has_perm('teams.view_team'))
+
     def test_leads_and_members_with_change_permission_cannot_edit_team_descriptions(self):
         """Catches granted change permissions allowing forged edits through a viewable page."""
         self.support.description = 'Original support description.'

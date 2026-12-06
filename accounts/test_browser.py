@@ -29,3 +29,59 @@ class AdminBrowserTests(StaticLiveServerTestCase):
                 expect(page.get_by_role('heading', name='Site administration', exact=True)).to_be_visible()
             finally:
                 browser.close()
+
+    def test_team_permissions_are_visible_disabled_and_personal_overlaps_removable(self):
+        """Catches browser controls hiding team grants, allowing duplicates, or trapping overlaps."""
+        from django.contrib.auth.models import Group, Permission
+        from teams.models import Team
+        from .testing import create_account
+
+        admin = get_user_model().objects.create_superuser(
+            'permissions-admin@example.com', PASSWORD, first_name='Admin', last_name='User',
+        )
+        team = Team.objects.create(name='Support')
+        group = Group.objects.create(name='Support grants')
+        inherited = Permission.objects.get(content_type__app_label='teams', codename='view_team')
+        overlap = Permission.objects.get(content_type__app_label='teams', codename='change_team')
+        extra = Permission.objects.get(content_type__app_label='teams', codename='add_team')
+        group.permissions.add(inherited, overlap)
+        team.groups.add(group)
+        member = create_account('browser-member@example.com', is_staff=True, team=team)
+        member.user_permissions.add(overlap)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page()
+                page.goto(self.live_server_url + '/admin/login/')
+                page.get_by_label('Email:', exact=True).fill(admin.email)
+                page.get_by_label('Password:', exact=True).fill(PASSWORD)
+                page.get_by_role('button', name='Log in', exact=True).click()
+                page.goto(f'{self.live_server_url}/admin/accounts/user/{member.pk}/change/')
+                available = page.locator('#id_user_permissions_from')
+                chosen = page.locator('#id_user_permissions_to')
+                inherited_option = chosen.locator(f'option[value="{inherited.pk}"]')
+                expect(available).to_be_visible()
+                expect(chosen).to_be_visible()
+                expect(inherited_option).to_be_disabled()
+                expect(inherited_option).to_contain_text('(added through teams)')
+                # Filtering redraws the chosen list without making team grants removable.
+                page.locator('#id_user_permissions_selected_input').fill('view team')
+                page.locator('#id_user_permissions_selected_input').press('Backspace')
+                expect(inherited_option).to_be_disabled()
+                page.locator('#id_user_permissions_selected_input').fill('')
+                page.locator('#id_user_permissions_selected_input').press('Backspace')
+                page.locator('#id_user_permissions_remove_all').click()
+                expect(inherited_option).to_have_count(1)
+                expect(available.locator(f'option[value="{inherited.pk}"]')).to_have_count(0)
+                available.select_option(str(overlap.pk))
+                page.locator('#id_user_permissions_add').click()
+                chosen.select_option(str(overlap.pk))
+                page.locator('#id_user_permissions_remove').click()
+                available.select_option(str(extra.pk))
+                page.locator('#id_user_permissions_add').click()
+                page.locator('input[name="_save"]').click()
+                expect(page).to_have_url(self.live_server_url + '/admin/accounts/user/')
+            finally:
+                browser.close()
+        self.assertSetEqual(set(member.user_permissions.values_list('pk', flat=True)), {extra.pk})
+        self.assertTrue(member.has_perm('teams.change_team'))

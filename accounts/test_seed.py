@@ -189,3 +189,38 @@ print(json.dumps([state.get_model('accounts', 'User').objects.count(),
                   state.get_model('teams', 'Team').objects.count()]))
 ''')
         self.assertEqual(report, [7, 2])
+
+
+class AccessPreservationMigrationTests(SimpleTestCase):
+    run_migration_scenario = StagingMigrationTests.run_migration_scenario
+    def test_production_rollout_preserves_legacy_staff_access_without_sharing_it(self):
+        """Catches skipped production conversion, lost overlaps, and grants leaking to teammates."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.contrib.contenttypes.models import ContentType
+from teams.models import Team
+call_command('migrate', 'accounts', '0006', verbosity=0)
+call_command('migrate', 'teams', verbosity=0)
+User = get_user_model()
+team = Team.objects.create(name='Support')
+group = Group.objects.create(name='Legacy readers')
+ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
+permission, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'Can view team'})
+group.permissions.add(permission)
+team.groups.add(group)
+for email, staff, active, assigned in [('member@example.com', True, True, team), ('unassigned@example.com', True, True, None), ('inactive@example.com', True, False, None), ('customer@example.com', False, True, None)]:
+    user = User.objects.create(email=email, first_name='Alex', last_name='Rivera', is_staff=staff, is_active=active, team=assigned)
+    user.groups.add(group)
+peer = User.objects.create(email='peer@example.com', first_name='Sam', last_name='Lee', is_staff=True)
+call_command('migrate', verbosity=0)
+team.groups.clear()
+print(json.dumps({u.email: [u.user_permissions.filter(pk=permission.pk).exists(), u.has_perm('teams.view_team')] for u in User.objects.all()}))
+''', environment='production')
+        self.assertEqual(report, {
+            'member@example.com': [True, True], 'unassigned@example.com': [True, True],
+            'inactive@example.com': [True, False], 'customer@example.com': [False, False],
+            'peer@example.com': [False, False],
+        })
