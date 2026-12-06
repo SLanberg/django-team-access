@@ -144,3 +144,10 @@ class TeamMembershipHistory(models.Model):
 
     class Meta:
         ordering = ('-created_at', '-pk')
+
+
+class LegacyAccessSnapshot(models.Model):
+    """Restricted cutover evidence; never consulted by authorization or registered in admin."""
+    user_id = models.PositiveBigIntegerField(unique=True)
+    grants = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now, editable=False)

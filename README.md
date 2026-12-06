@@ -105,7 +105,7 @@ and admin rather than creating separate models for each role.
 | --- | --- | --- |
 | Superuser | `is_superuser=True`, `is_staff=True` | Full administration, including users, teams, groups, and lead assignments |
 | Team Lead | Staff user with `team` and `is_team_lead=True` | Assign unassigned staff to own team and remove ordinary members from own team |
-| Team Member | Staff user with `team` | Team group permissions plus personal extra permissions |
+| Team Member | Staff user with `team` | Active team group permissions only |
 | Customer | `is_staff=False`, no team | Can authenticate when active and unblocked; cannot enter Admin |
 
 The requested user fields are `id` (BigAutoField), `email` (unique EmailField),
@@ -118,34 +118,61 @@ inherited `last_login`, `groups`, and `user_permissions` fields.
 Only superusers can create teams or edit their names and descriptions in Admin.
 Each staff member may
 belong to one team; a team may have multiple leads. Staff without a team are
-available for assignment and have no team permissions, but retain personal extras. Leads cannot move members
+available for assignment and have no permissions. Leads cannot move members
 between teams, manage other leads, create accounts, change passwords, or edit
 status, permissions, or groups. Only superusers can do those administrative tasks.
 Leads manage membership in Admin's Users section by changing the Team field.
 
-The authentication backend reads permissions directly from the team's groups;
-there is no copying of team groups onto users. Staff access is the union of active
-team group permissions and personal extra permissions (`user_permissions`). Only
-superusers can edit extras in the account form. The selector shows all permissions. Those provided by the selected active team
-appear in the Chosen column, marked “added through teams”, and cannot be removed
-from the user form. They are not saved as personal grants. Existing
-personal grants remain editable, including overlaps, and survive team changes.
-Save team changes to refresh the labels. Removing one source
-does not revoke access still provided by another. Customers and inactive staff
-receive no permissions from either source.
+The authentication backend reads permissions exclusively from active team groups.
+Direct `groups` and `user_permissions` fields inherited from Django remain in the
+schema for compatibility but are excluded from account forms and ignored by
+permission checks, asynchronous checks, and `with_perm()` lookups. Superusers
+retain full access. No personal-grant editing UI is provided.
 
-Migration `accounts.0007` runs in production and staging. It copies all permissions
-from each staff user's existing direct groups into personal extras, preserving
-existing personal grants and team overlaps. Inactive staff are included so their
-grants remain available on reactivation. Legacy user-group links remain stored
-but are no longer used for authorization or exposed for editing. Future changes
-to those legacy groups do not change the copied personal grants. Permission
-checks, asynchronous checks, and user permission lookups include personal extras.
-Changes to extras through Admin are recorded in the account audit history.
-Group permission grants do not override the administrative restrictions above.
-Future app views should check `user.has_perm(...)`; row-level access must be
-scoped explicitly, as done in the teams/accounts admin. Django model permissions
-alone do not enforce ownership of individual records.
+### Team-only cutover
+
+Back up the database and retain the previous application release. Stop staff
+traffic, background writers, and permission/membership changes throughout the
+cutover. Deploy the new code without serving requests, then run:
+
+```sh
+.venv/bin/python manage.py migrate
+```
+
+The migration checks permission-set conflicts inside its transaction and aborts
+if it cannot preserve grants exactly. Migration `0007` preserves old direct-group
+grants as personal grants;
+`0010` converts those grants to the team-only model. Already-applied migrations
+are not rewritten.
+
+For every non-superuser staff account, including inactive accounts, `0010`
+compares the old grant set (active team grants plus personal grants) with the
+resulting team grant set. Existing team assignments and lead marks stay intact.
+When all members of an existing team have the same legacy grant set, a migration
+group supplies any missing permissions. Differing grant sets within one team,
+or legacy personal grants on an inactive team, abort cutover without partial
+changes. Resolve conflicts explicitly with the access owner before retrying;
+do not broaden the team's grants merely to make the check pass.
+
+Unassigned staff with grants receive migration teams grouped by identical grant
+sets. Unassigned staff without grants stay unassigned. Migration teams and groups
+use deterministic names derived from permission IDs. Name collisions abort the
+transaction. Every resulting non-superuser grant set is checked for exact equality
+before direct staff assignments are cleared. Newly assigned memberships receive
+team-history snapshots. Customers are unchanged.
+
+`accounts.LegacyAccessSnapshot` stores each staff account's original team, lead
+mark, direct groups, personal grants, and effective permission IDs. It is not
+registered in Admin or used for authorization; restrict database access as for
+other sensitive access records. It is cutover evidence, not an automatic rollback
+mechanism. Migration `0010` is irreversible. If cutover fails, retain the previous
+release; after a successful cutover, rollback requires the database backup and
+matching previous release, with subsequent writes reconciled before restoration.
+
+Verify representative staff workflows before reopening traffic. Exact permission
+preservation does not establish that every admin view honors those permissions;
+existing superuser/lead restrictions on the Users screen remain a separate issue.
+Removing membership or deactivating a team now revokes all team-derived rights.
 
 `is_blocked` applies to customers and prevents authentication, including reuse of
 existing sessions. Use `is_active=False` to deactivate staff. Deleting a team

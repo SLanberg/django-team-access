@@ -220,7 +220,109 @@ team.groups.clear()
 print(json.dumps({u.email: [u.user_permissions.filter(pk=permission.pk).exists(), u.has_perm('teams.view_team')] for u in User.objects.all()}))
 ''', environment='production')
         self.assertEqual(report, {
-            'member@example.com': [True, True], 'unassigned@example.com': [True, True],
-            'inactive@example.com': [True, False], 'customer@example.com': [False, False],
+            'member@example.com': [False, False], 'unassigned@example.com': [False, True],
+            'inactive@example.com': [False, False], 'customer@example.com': [False, False],
             'peer@example.com': [False, False],
         })
+
+    def test_conflicting_team_grants_abort_without_partial_conversion(self):
+        """Catches shared-team privilege escalation and partially committed cutovers."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.contrib.contenttypes.models import ContentType
+from teams.models import Team
+call_command('migrate', 'accounts', '0009', verbosity=0)
+call_command('migrate', 'teams', verbosity=0)
+User = get_user_model()
+team = Team.objects.create(name='Mixed legacy grants')
+ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
+p, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
+a = User.objects.create(email='a@example.com', first_name='A', last_name='User', is_staff=True, team=team)
+b = User.objects.create(email='b@example.com', first_name='B', last_name='User', is_staff=True, team=team, is_active=False)
+a.user_permissions.add(p)
+try:
+    call_command('migrate', verbosity=0)
+except RuntimeError as error:
+    print(json.dumps(['different legacy permission sets' in str(error), a.user_permissions.count(), team.groups.count(), User.objects.get(pk=b.pk).team_id == team.pk]))
+else:
+    print(json.dumps(['unexpected success']))
+''', environment='production')
+        self.assertEqual(report, [True, 1, 0, True])
+
+    def test_rollout_moves_unassigned_grants_into_revocable_team_and_keeps_snapshot(self):
+        """Catches losing personal grants, grouping unlike grants, and leaving hidden grants live."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
+from accounts.models import LegacyAccessSnapshot
+from teams.models import Team
+call_command('migrate', 'accounts', '0009', verbosity=0)
+call_command('migrate', 'teams', verbosity=0)
+User = get_user_model()
+ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
+p, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
+for email, active in [('a@example.com', True), ('b@example.com', False)]:
+    u = User.objects.create(email=email, first_name='A', last_name='User', is_staff=True, is_active=active)
+    u.user_permissions.add(p)
+call_command('migrate', verbosity=0)
+a, b = [User.objects.get(email=email) for email in ('a@example.com', 'b@example.com')]
+before = [a.has_perm('teams.view_team'), b.has_perm('teams.view_team'), a.team_id == b.team_id, a.user_permissions.count(), LegacyAccessSnapshot.objects.get(user_id=a.pk).grants['personal_permission_ids'] == [p.pk]]
+Team.objects.filter(pk=a.team_id).update(is_active=False)
+print(json.dumps(before + [a.has_perm('teams.view_team')]))
+''', environment='production')
+        self.assertEqual(report, [True, False, True, 0, True, False])
+
+    def test_existing_team_gets_only_shared_missing_grants(self):
+        """Catches losing shared extras or moving leads during cutover."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission, Group
+from django.contrib.contenttypes.models import ContentType
+from teams.models import Team
+call_command('migrate', 'accounts', '0009', verbosity=0)
+call_command('migrate', 'teams', verbosity=0)
+User = get_user_model()
+team = Team.objects.create(name='Existing support')
+ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
+p, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
+for email, lead in [('lead@example.com', True), ('member@example.com', False)]:
+    u = User.objects.create(email=email, first_name='A', last_name='User', is_staff=True, team=team, is_team_lead=lead)
+    u.user_permissions.add(p)
+call_command('migrate', verbosity=0)
+lead = User.objects.get(email='lead@example.com')
+print(json.dumps([lead.team_id == team.pk, lead.is_team_lead, lead.has_perm('teams.view_team'), User.objects.filter(user_permissions=p).count()]))
+''', environment='production')
+        self.assertEqual(report, [True, True, True, 0])
+
+    def test_inactive_team_with_legacy_grants_blocks_cutover(self):
+        """Catches silently revoking personal grants or reactivating a disabled team."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
+from teams.models import Team
+call_command('migrate', 'accounts', '0009', verbosity=0)
+call_command('migrate', 'teams', verbosity=0)
+team = Team.objects.create(name='Disabled', is_active=False)
+u = get_user_model().objects.create(email='a@example.com', first_name='A', last_name='User', is_staff=True, team=team)
+ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
+p, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
+u.user_permissions.add(p)
+try:
+    call_command('migrate', verbosity=0)
+except RuntimeError as error:
+    print(json.dumps(['inactive team' in str(error), Team.objects.get(pk=team.pk).is_active, u.user_permissions.count()]))
+else:
+    print(json.dumps(['unexpected success']))
+''', environment='production')
+        self.assertEqual(report, [True, False, 1])
