@@ -1,0 +1,19 @@
+<details class="team-history">
+  <summary>Team history</summary>
+  <table>
+    <thead><tr><th scope="col">User</th><th scope="col">Team member</th><th scope="col">Is lead</th><th scope="col">Date/time</th><th scope="col">Record</th></tr></thead>
+    <tbody>
+      {% for movement in movements %}
+      <tr>
+        <td>{{ movement.user_label }}</td>
+        <td>{% if movement.team_id %}{{ movement.team_name|default:"Unknown historical name" }} (ID {{ movement.team_id }}){% else %}No team{% endif %}</td>
+        <td>{{ movement.is_lead|yesno:"Yes,No,Unknown" }}</td>
+        <td>{{ movement.created_at|date:"Y-m-d H:i:s T" }}</td>
+        <td>{{ movement.get_kind_display }}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="5">No recorded team movements.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</details>

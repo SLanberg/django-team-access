@@ -275,3 +275,20 @@ custom user schema. Future databases should be created using the migrations.
 Do not swap `AUTH_USER_MODEL` in a populated database without a data migration plan.
 
 The launcher uses Django’s development server; production hosting requires a production WSGI/ASGI server and deployment configuration.
+
+Staff profiles include a collapsible **Team history** table in the **Team**
+section. It shows the affected user's email, team name and ID, lead status, and
+UTC timestamp, newest first. The current membership is also shown above the
+history. Transfers and lead changes saved together create one resulting-state
+snapshot; unchanged saves create none. The table follows profile access rules,
+including team-lead access to their own members and unassigned staff.
+
+Membership snapshots preserve the team ID, team name, and user email as values,
+so later renames or deletions do not rewrite history. They are saved in the same
+transaction as admin edits and membership commands. Ordinary direct model writes
+are not tracked. The rollout migration imports recorded membership audit events
+with unknown historical names/lead status where unavailable, then adds a current
+membership baseline for existing staff. A baseline's timestamp is its observation
+time, not the original joining date. Legacy events remain separate events rather
+than inventing groupings for old transfers. Future snapshots capture the complete
+result of each membership update.

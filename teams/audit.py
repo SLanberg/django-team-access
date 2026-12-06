@@ -45,8 +45,11 @@ def record(actor, obj, event, **details):
     )
 
 
-def membership_events(actor, user, previous_team_id, previous_lead):
+def membership_events(actor, user, previous_team_id, previous_lead, *, created=False):
     """One event per membership transition, including both sides of a transfer."""
+    from accounts.team_history import record_membership_change
+
+    record_membership_change(user, previous_team_id, previous_lead, created=created)
     if previous_team_id != user.team_id:
         if previous_team_id is not None:
             record(actor, user, 'REMOVE_MEMBER', team_id=previous_team_id)

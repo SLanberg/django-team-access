@@ -20,12 +20,12 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
     list_filter = ('is_staff', 'is_active', 'is_blocked', 'is_team_lead', 'team')
     search_fields = ('email', 'first_name', 'last_name')
     ordering = ('email',)
-    readonly_fields = ('id', 'created_at', 'last_login')
+    readonly_fields = ('id', 'created_at', 'last_login', 'team_history')
     filter_horizontal = ()
     fieldsets = (
         (None, {'fields': ('id', 'email', 'first_name', 'last_name', 'password')}),
         ('Status', {'fields': ('is_staff', 'is_active', 'is_blocked', 'is_superuser')}),
-        ('Team', {'fields': ('team', 'is_team_lead')}),
+        ('Team', {'fields': ('team', 'is_team_lead', 'team_history')}),
         ('Extra permissions', {'fields': ('user_permissions',)}),
         ('Dates', {'fields': ('created_at', 'last_login')}),
     )
@@ -35,6 +35,9 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
             'is_blocked', 'is_superuser', 'team', 'is_team_lead', 'user_permissions',
         )}),
     )
+
+    class Media:
+        css = {'all': ('accounts/css/team_history.css',)}
 
     @staticmethod
     def _is_lead(request):
@@ -79,12 +82,15 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
 
     def get_fieldsets(self, request, obj=None):
         if not request.user.is_superuser:
-            return ((None, {'fields': ('email', 'first_name', 'last_name', 'team')}),)
+            return (
+                (None, {'fields': ('email', 'first_name', 'last_name')}),
+                ('Team', {'fields': ('team', 'team_history')}),
+            )
         return super().get_fieldsets(request, obj)
 
     def get_readonly_fields(self, request, obj=None):
         if not request.user.is_superuser:
-            return ('email', 'first_name', 'last_name')
+            return ('email', 'first_name', 'last_name', 'team_history')
         return super().get_readonly_fields(request, obj)
 
     def get_list_filter(self, request):
@@ -96,13 +102,25 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
             kwargs['queryset'] = Team.objects.filter(pk=request.user.team_id)
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
+    @admin.display(description='')
+    def team_history(self, obj):
+        from django.template.loader import render_to_string
+        from .models import TeamMembershipHistory
+
+        if not obj or not obj.pk:
+            return 'Team history is available after saving.'
+        return render_to_string('admin/accounts/team_history.html', {
+            'profile': obj,
+            'movements': TeamMembershipHistory.objects.filter(user_id=obj.pk),
+        })
+
     def save_model(self, request, obj, form, change):
         if request.user.is_superuser:
             form.audit_previous_permissions = set(obj.user_permissions.values_list('pk', flat=True)) if change else set()
             previous = User.objects.select_for_update().get(pk=obj.pk) if change else None
             super().save_model(request, obj, form, change)
             membership_events(actor_for_request(request), obj, previous.team_id if previous else None,
-                              previous.is_team_lead if previous else False)
+                              previous.is_team_lead if previous else False, created=not change)
             if previous:
                 is_staff_profile = previous.is_staff or obj.is_staff
                 if is_staff_profile and previous.is_active != obj.is_active:

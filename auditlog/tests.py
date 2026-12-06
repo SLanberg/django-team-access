@@ -186,7 +186,8 @@ from django.contrib.contenttypes.models import ContentType
 from auditlog.models import LogEntry
 from teams.models import Team
 call_command('migrate', 'auditlog', '0001_initial', verbosity=0)
-call_command('migrate', 'accounts', verbosity=0)
+# Stop before the membership backfill, which depends on the audit import.
+call_command('migrate', 'accounts', '0008_teammembershiphistory', verbosity=0)
 call_command('migrate', 'teams', verbosity=0)
 call_command('migrate', 'admin', verbosity=0)
 team = Team.objects.create(name='Current team, not historical')

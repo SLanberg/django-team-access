@@ -128,3 +128,19 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+
+class TeamMembershipHistory(models.Model):
+    """Values at the time of a movement; team IDs deliberately have no foreign key."""
+    user_id = models.PositiveBigIntegerField(db_index=True)
+    user_label = models.CharField(max_length=254)
+    team_id = models.PositiveBigIntegerField(null=True, blank=True)
+    team_name = models.CharField(max_length=200, null=True, blank=True)
+    is_lead = models.BooleanField(null=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    kind = models.CharField(max_length=16, default='change', choices=[
+        ('change', 'Change'), ('baseline', 'Baseline'), ('legacy', 'Legacy event'),
+    ])
+
+    class Meta:
+        ordering = ('-created_at', '-pk')

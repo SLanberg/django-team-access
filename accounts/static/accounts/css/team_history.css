@@ -1,0 +1,4 @@
+/* The disclosure supplies its own visible label. */
+.field-team_history > div > .flex-container > label {
+    display: none;
+}

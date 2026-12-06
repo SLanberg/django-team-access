@@ -85,3 +85,41 @@ class AdminBrowserTests(StaticLiveServerTestCase):
                 browser.close()
         self.assertSetEqual(set(member.user_permissions.values_list('pk', flat=True)), {extra.pk})
         self.assertTrue(member.has_perm('teams.change_team'))
+
+    def test_staff_team_history_expands_inside_team_section(self):
+        """Catches a hidden/unusable disclosure or history rendered outside the Team section."""
+        from teams.models import Team
+        from teams.services import set_membership
+        from .testing import create_account
+
+        admin = create_account('history-admin@example.com', is_staff=True, is_superuser=True)
+        sales = Team.objects.create(name='History Sales')
+        support = Team.objects.create(name='History Support')
+        member = create_account('history-member@example.com', is_staff=True, team=sales)
+        set_membership(actor=admin, user=member, team=support)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page()
+                page.goto(self.live_server_url + '/admin/login/')
+                page.get_by_label('Email:', exact=True).fill(admin.email)
+                page.get_by_label('Password:', exact=True).fill(PASSWORD)
+                page.get_by_role('button', name='Log in', exact=True).click()
+                page.goto(f'{self.live_server_url}/admin/accounts/user/{member.pk}/change/')
+                section = page.locator('fieldset').filter(
+                    has=page.get_by_role('heading', name='Team', exact=True),
+                )
+                # Catches Django's empty readonly label leaving a visible colon.
+                expect(section.locator('.field-team_history label')).not_to_be_visible()
+                history = section.locator('details.team-history')
+                expect(history.locator('table')).not_to_be_visible()
+                history.locator('summary').click()
+                expect(history.locator('table')).to_be_visible()
+                rows = history.locator('tbody tr')
+                expect(rows).to_have_count(2)
+                expect(rows.nth(0)).to_contain_text('History Support')
+                expect(rows.nth(1)).to_contain_text('History Sales')
+                history.locator('summary').click()
+                expect(history.locator('table')).not_to_be_visible()
+            finally:
+                browser.close()
