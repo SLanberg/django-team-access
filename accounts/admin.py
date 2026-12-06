@@ -278,6 +278,15 @@ class StaffMembershipAdmin(AccountAdmin):
 
 @admin.register(Customer)
 class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin):
+    actions = None
+    sortable_by = ()
+    show_facets = admin.ShowFacets.NEVER
+    show_full_result_count = False
+
+    def get_changelist(self, request, **kwargs):
+        from .pagination import CustomerChangeList
+        return CustomerChangeList
+
     change_form_template = 'admin/accounts/customer_change_form.html'
     readonly_fields = ('is_blocked',)
 

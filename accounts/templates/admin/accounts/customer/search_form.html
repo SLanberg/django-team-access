@@ -1,0 +1,13 @@
+{% load i18n static %}
+<div id="toolbar"><form id="changelist-search" method="get" role="search">
+<div>
+<label for="searchbar"><img src="{% static 'admin/img/search.svg' %}" alt="Search"></label>
+<input type="text" size="40" name="{{ search_var }}" value="{{ cl.query }}" id="searchbar">
+<input type="submit" value="{% translate 'Search' %}">
+{% for key, value in cl.params.items %}
+{% if key != search_var and key != 'cursor' and key != 'p' and key != 'all' %}
+<input type="hidden" name="{{ key }}" value="{{ value }}">
+{% endif %}
+{% endfor %}
+</div>
+</form></div>

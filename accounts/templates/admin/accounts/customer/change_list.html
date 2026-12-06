@@ -1,0 +1,8 @@
+{% extends "admin/change_list.html" %}
+{% load i18n %}
+{% block pagination %}
+<p class="paginator">
+  {% if cl.previous_url %}<a href="{{ cl.previous_url }}">{% translate "Previous" %}</a>{% endif %}
+  {% if cl.next_url %}<a href="{{ cl.next_url }}">{% translate "Next" %}</a>{% endif %}
+</p>
+{% endblock %}

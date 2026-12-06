@@ -5,10 +5,13 @@ from django.contrib.auth.models import Permission
 from django.db.models import Q
 
 from .models import Team
+from .request_access import cached
 
 
 def has_active_team(user):
-    return bool(user.team_id and Team.objects.filter(pk=user.team_id, is_active=True).exists())
+    return cached(('active_team', user.pk), lambda: bool(
+        user.pk and Team.objects.filter(members__pk=user.pk, is_active=True).exists()
+    ))
 
 
 def can_manage_membership(actor, user, team):
@@ -41,6 +44,12 @@ class TeamPermissionBackend(ModelBackend):
             or not self.user_can_authenticate(user_obj) or not user_obj.is_staff
         ):
             return set()
+        return cached(
+            ('permissions', user_obj.pk, user_obj.is_superuser),
+            lambda: self._load_group_permissions(user_obj),
+        )
+
+    def _load_group_permissions(self, user_obj):
         if user_obj.is_superuser:
             permissions = Permission.objects.all()
         else:
@@ -54,7 +63,7 @@ class TeamPermissionBackend(ModelBackend):
         }
 
     def get_all_permissions(self, user_obj, obj=None):
-        # Read current assignments so removing a group takes effect immediately.
+        # Outside safe requests, always read current assignments.
         return self.get_group_permissions(user_obj, obj)
 
     async def aget_user_permissions(self, user_obj, obj=None):

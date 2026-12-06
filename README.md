@@ -396,3 +396,17 @@ never the URL query, request body, exception text, credentials, or export data.
 Django's duplicate warning is suppressed only after the denial was recorded.
 Service calls outside HTTP supply an explicit actor and operation name.
 Permission predicates, including `has_perm()`, remain silent.
+
+
+Customer lists use bounded pages of 100 accounts ordered by email. Next and
+Previous links use signed email cursors; search and filters remain applied.
+The list does not calculate total counts or offer a show-all option. A partial
+email index covers accounts with `is_staff=False` and `is_superuser=False`.
+
+Team activation checks and group permission results are reused only within a
+GET, HEAD, or OPTIONS request. Model saves/deletions and membership/group
+relationship changes invalidate that request's results. POST requests and the
+membership command use fresh authorization checks. Results are discarded at
+request completion, so no user-level permission cache delays revocation.
+Bulk updates bypass Django signals; code making such changes inside a safe
+request must call `teams.request_access.invalidate()` afterward.

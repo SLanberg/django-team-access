@@ -72,6 +72,10 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     class Meta:
         ordering = ['email']
+        indexes = [models.Index(
+            fields=['email'], name='customer_email_idx',
+            condition=models.Q(is_staff=False, is_superuser=False),
+        )]
         constraints = [
             models.CheckConstraint(condition=~models.Q(first_name=''), name='user_first_name_required'),
             models.CheckConstraint(condition=~models.Q(last_name=''), name='user_last_name_required'),
