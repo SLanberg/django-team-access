@@ -102,7 +102,8 @@ class ExplicitLogAdminMixin:
         response = super().change_view(request, object_id, form_url, extra_context)
         if request.method == 'GET' and response.status_code == 200:
             obj = response.context_data.get('original')
-            if obj and (request.user.is_superuser or (
+            # Browsing the audit trail must not generate another audit entry.
+            if obj and not isinstance(obj, LogEntry) and (request.user.is_superuser or (
                 obj._meta.label_lower == 'accounts.user' and obj.is_staff
             )):
                 # Rendering failures are failed reads, not VIEW events.

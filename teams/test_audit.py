@@ -237,7 +237,7 @@ class ActionHistoryTests(TestCase):
         self.client.force_login(self.lead)
         self.assertEqual(self.client.get(url).status_code, 403)
         self.assertEqual(self.client.get(detail).status_code, 403)
-        self.assertEqual(self.events(), ['ADD_MEMBER', 'UPDATE', 'VIEW'])
+        self.assertEqual(self.events(), ['ADD_MEMBER', 'UPDATE'])
 
     def test_direct_model_changes_are_not_automatically_logged(self):
         """Catches signals logging migrations, fixtures, and automated model operations."""
@@ -247,8 +247,8 @@ class ActionHistoryTests(TestCase):
         team.groups.add(self.group)
         self.assertEqual(self.events(), [])
 
-    def test_superuser_views_team_group_customer_and_log_entry_once_each(self):
-        """Catches gaps in registered-model coverage and recursive logging of new entries."""
+    def test_superuser_views_application_objects_but_not_audit_entries(self):
+        """Catches missing object VIEW events and audit browsing that creates more logs."""
         customer = create_account('detail-customer@example.com')
         objects = [('teams_team', self.team), ('auth_group', self.group), ('accounts_user', customer)]
         for route, obj in objects:
@@ -263,12 +263,12 @@ class ActionHistoryTests(TestCase):
                 self.assertEqual(entry.object_id, str(obj.pk))
                 self.assertEqual(entry.user_email, self.admin.email)
         target = LogEntry.objects.latest('pk')
-        response = self.client.get(reverse('admin:auditlog_logentry_change', args=[target.pk]))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.events(), ['VIEW'] * 4)
-        last = LogEntry.objects.latest('pk')
-        self.assertEqual(last.object_type, 'auditlog.logentry')
-        self.assertEqual(last.object_id, str(target.pk))
+        before = LogEntry.objects.count()
+        for _ in range(2):
+            response = self.client.get(reverse('admin:auditlog_logentry_change', args=[target.pk]))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(LogEntry.objects.count(), before)
+        self.assertEqual(self.events(), ['VIEW'] * 3)
 
     def test_group_updates_include_permission_changes_and_ignore_unchanged_saves(self):
         """Catches ignored many-to-many edits and logging saves without changes."""

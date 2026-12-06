@@ -1,20 +1,30 @@
 import json
 
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
+from django.http import HttpResponse, HttpResponseBadRequest
+from .exports import write_export
 
 from teams.audit import ExplicitLogAdminMixin
 from .models import LogEntry
+from .filters import ActivityFilters, filter_dates, filter_context
 
 
 @admin.register(LogEntry)
 class ActionHistoryAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
-    list_display = ('created_at', 'user_email', 'team_name', 'action', 'object_type', 'object_repr')
-    list_filter = ('action', 'created_at', 'team_name')
-    search_fields = ('user_email', 'team_name', 'object_repr', 'object_id')
+    change_list_template = 'admin/auditlog/change_list.html'
+    list_display = ('log_id', 'created_at', 'user_email', 'team_name', 'action', 'object_type', 'object_repr')
+    list_filter = (ActivityFilters,)
+    show_facets = admin.ShowFacets.NEVER
+    search_fields = ('=id', 'user_email', 'team_name', 'object_repr', 'object_id')
     ordering = ('-created_at', '-pk')
-    fields = ('created_at', 'user_email', 'team_name', 'action', 'object_type',
+    fields = ('log_id', 'created_at', 'user_email', 'team_name', 'action', 'object_type',
               'object_id', 'object_repr', 'details')
     readonly_fields = fields
+
+    @admin.display(description='Log ID', ordering='id')
+    def log_id(self, obj):
+        return obj.pk
 
     @admin.display(description='Object type')
     def object_type(self, obj):
@@ -38,3 +48,24 @@ class ActionHistoryAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        try:
+            filter_dates(LogEntry.objects.none(), request.GET)
+        except ValueError as exc:
+            return HttpResponseBadRequest(str(exc))
+        format = request.GET.get('export')
+        if format:
+            if format not in ('json', 'csv'):
+                return HttpResponseBadRequest('Format must be json or csv.')
+            # Remove only the export selector; Django applies all search and list filters.
+            request.GET = request.GET.copy()
+            request.GET.pop('export')
+            changelist = self.get_changelist_instance(request)
+            response = HttpResponse(content_type='application/json' if format == 'json' else 'text/csv; charset=utf-8')
+            response['Content-Disposition'] = f'attachment; filename="audit-history.{format}"'
+            write_export(changelist.queryset, response, format)
+            return response
+        return super().changelist_view(request, {**(extra_context or {}), **filter_context(request)})

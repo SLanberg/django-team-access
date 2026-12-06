@@ -1,0 +1,31 @@
+<form method="get" class="activity-filters">
+{% for key, value in request.GET.items %}{% if key == 'q' or key == 'o' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
+<label for="activity-person">Person</label>
+<input id="activity-person" name="staff_email" list="activity-people" value="{{ activity_values.staff_email }}" placeholder="Find a person" aria-describedby="activity-person-help">
+<datalist id="activity-people">{% for email, label in activity_people %}<option value="{{ email }}">{{ label }}</option>{% endfor %}</datalist>
+<p id="activity-person-help" class="help">The person who performed the action. Search by name or email.</p>
+<label for="activity-action">Action</label>
+<select id="activity-action" name="action"><option value="">Any action</option>{% for value, label in activity_actions %}<option value="{{ value }}"{% if activity_values.action == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+<label for="activity-date">Date</label>
+<select id="activity-date" name="date_range">{% for value, label in activity_dates %}<option value="{{ value }}"{% if activity_values.date_range == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+<div id="activity-custom-dates">
+<label for="activity-from">From</label><input id="activity-from" type="date" name="start_date" value="{{ activity_values.start_date }}">
+<label for="activity-through">Through</label><input id="activity-through" type="date" name="end_date" value="{{ activity_values.end_date }}">
+<p class="help">Includes both dates. All times are in UTC.</p>
+</div>
+<details class="activity-more"{% if activity_advanced %} open{% endif %}><summary>More filters</summary>
+<label for="activity-team">Team</label><select id="activity-team" name="team_name"><option value="">Any team</option>{% for team in activity_teams %}<option{% if activity_values.team_name == team %} selected{% endif %}>{{ team }}</option>{% endfor %}</select>
+<label for="activity-type">Record category</label><select id="activity-type" name="object_type"><option value="">Any category</option>{% for value, label in activity_types %}<option value="{{ value }}"{% if activity_values.object_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+<label for="activity-log-id">Log ID</label><input id="activity-log-id" name="log_id" inputmode="numeric" pattern="[0-9]+" value="{{ activity_values.log_id }}" placeholder="Enter a log ID">
+</details>
+<div class="activity-filter-actions"><button type="submit" class="button">Apply filters</button><a href="{{ activity_reset }}">Reset</a></div>
+</form>
+<section class="activity-filter-export" aria-label="Export filtered entries">
+<details class="activity-export">
+<summary>Export filtered entries</summary>
+<div>
+<a href="{% querystring export='csv' %}">CSV — for spreadsheets</a>
+<a href="{% querystring export='json' %}">JSON — for integrations</a>
+</div>
+</details>
+</section>

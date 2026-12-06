@@ -165,6 +165,9 @@ team name, or object, filter by action, date, or team, and open an entry for its
 details. The existing object History links and Recent actions panel use these
 same permanent records.
 
+Opening an audit entry does not create a VIEW event. Views of application
+objects continue to be recorded.
+
 The authoritative model is `auditlog.LogEntry`, with these value fields:
 `user_email`, nullable `team_name`, `action`, `object_repr`, nullable `object_id`,
 JSON `changes`, and `created_at`. It has no foreign keys. Object type is stored
@@ -224,6 +227,47 @@ Run the focused audit scenarios with:
 ```sh
 .venv/bin/python manage.py test auditlog teams.test_audit
 ```
+
+## Audit exports
+
+On **Administration → Log entries**, use the **Filter activity** panel:
+
+- **Person** searches historical actor emails, with current names shown when available.
+  This is the person who performed the action, rather than the affected person.
+- **Action** offers readable choices such as Viewed, Created, and Updated.
+- **Date** offers Any time, Today, Last 7 days, This month, and Custom range.
+  Custom ranges include both entire dates in UTC.
+- **More filters** expands Team, Record category, and **Log ID** for finding
+  one exact audit entry. Each entry’s unique Log ID appears in the list and
+  details views and can also be entered in the main search box.
+
+Select **Apply filters** to update results, remove individual filter chips above
+the table, or select **Reset** to clear filters while retaining the text search.
+The **Export** menu offers **CSV — for spreadsheets** and **JSON — for integrations**.
+Downloads include every matching result, including results beyond the current
+page, and respect search and filters. Results remain newest first and downloads
+require superuser access. The result summary shows how many activities will be
+exported.
+
+The same exports are available as management commands:
+
+```sh
+.venv/bin/python manage.py export_staff_activity --email staff@example.com --format csv --output staff.csv
+.venv/bin/python manage.py export_object_history --object-type accounts.user --object-id 42 --format json --output object.json
+.venv/bin/python manage.py export_history_by_period --start 2026-01-01 --end 2026-01-31 --format csv --output january.csv
+```
+
+All commands support `--format json|csv` (default JSON), `--output` (default
+stdout), and optional `--start`/`--end` dates; both dates are required for
+`export_history_by_period`. Commands operate on the selected environment's
+database and require trusted server/terminal access. Historical emails and
+object identities remain exportable after application records are deleted.
+
+JSON retains nested changes. CSV has one row per entry with JSON in the
+`changes` column; null values become empty cells. Text starting with a spreadsheet
+formula prefix is prefixed with an apostrophe in CSV for safe spreadsheet use.
+Empty exports produce an empty JSON array or a CSV header. Exports read snapshots
+without creating audit entries.
 
 ## Project layout
 

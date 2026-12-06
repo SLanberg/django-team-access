@@ -1,0 +1,10 @@
+{% extends "admin/change_list.html" %}
+{% load static %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'auditlog/filters.css' %}">{% endblock %}
+{% block extrahead %}{{ block.super }}<script src="{% static 'auditlog/filters.js' %}" defer></script>{% endblock %}
+{% block filters %}<nav id="changelist-filter" aria-labelledby="changelist-filter-header"><h2 id="changelist-filter-header">Filter activity</h2>{% include 'admin/auditlog/export_filters.html' %}</nav>{% endblock %}
+{% block search %}{{ block.super }}
+{% if activity_chips %}<section class="activity-summary" aria-label="Active filters">
+{% if activity_chips %}<ul class="activity-chips" aria-label="Active filters">{% for chip in activity_chips %}<li><a href="{{ chip.url }}" aria-label="Remove {{ chip.label }}">{{ chip.label }} <span aria-hidden="true">×</span></a></li>{% endfor %}</ul>{% endif %}
+</section>{% endif %}
+{% endblock %}
