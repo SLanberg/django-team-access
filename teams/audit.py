@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 from django.contrib.admin.utils import unquote
-from django.core.exceptions import PermissionDenied
+from config.access_logging import deny_access
 from django.db import transaction
 from django.template.response import TemplateResponse
 
@@ -117,7 +117,7 @@ class ExplicitLogAdminMixin:
         if obj is None:
             return self._get_obj_does_not_exist_redirect(request, self.opts, object_id)
         if not self.has_view_or_change_permission(request, obj):
-            raise PermissionDenied
+            deny_access(request=request, target=obj.pk, reason='view_permission_required')
         entries = LogEntry.objects.filter(
             object_id=str(obj.pk), changes__object_type=self.opts.concrete_model._meta.label_lower,
         ).order_by('created_at', 'pk')

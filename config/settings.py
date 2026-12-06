@@ -58,6 +58,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'config.access_logging.AccessDenialMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -136,3 +137,17 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 AUTH_USER_MODEL = 'accounts.User'
 AUTHENTICATION_BACKENDS = ['teams.permissions.TeamPermissionBackend']
+
+# Authorization failures go only to stderr, independently of DEBUG.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {'skip_permission_denied': {'()': 'config.access_logging.SkipPermissionDenied'}},
+    'handlers': {'access_stderr': {
+        'class': 'logging.StreamHandler', 'stream': 'ext://sys.stderr',
+    }},
+    'loggers': {
+        'access_denials': {'handlers': ['access_stderr'], 'level': 'WARNING', 'propagate': False},
+        'django.request': {'filters': ['skip_permission_denied']},
+    },
+}

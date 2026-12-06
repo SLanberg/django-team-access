@@ -385,3 +385,14 @@ The export fields are exactly `id`, `email`, `first_name`, `last_name`,
 strings; `last_login` may be null. Credentials, grants, and membership are excluded.
 Export audit events retain the customer ID and operation, never customer names,
 emails, or exported values.
+
+Authorization failures emit one JSON record to stderr through the
+`access_denials` logger, including `actor_id` (null for anonymous callers),
+`operation`, `target` (null for collection requests), and a fixed `reason` code.
+Explicit admin/service failures use `config.access_logging.deny_access`;
+otherwise uncaught Django `PermissionDenied` exceptions use the exception
+middleware. Both derive the operation from the resolved Django view name,
+never the URL query, request body, exception text, credentials, or export data.
+Django's duplicate warning is suppressed only after the denial was recorded.
+Service calls outside HTTP supply an explicit actor and operation name.
+Permission predicates, including `has_perm()`, remain silent.

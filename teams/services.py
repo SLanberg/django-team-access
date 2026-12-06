@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.core.exceptions import PermissionDenied
+from config.access_logging import deny_access
 from django.db import transaction
 
 from .permissions import can_manage_membership
@@ -11,11 +11,11 @@ def set_membership(*, actor, user, team):
     """Assign unassigned staff or remove own members; only superusers move teams."""
     User = get_user_model()
     if not actor.is_authenticated or not actor.pk:
-        raise PermissionDenied('You cannot manage team membership.')
+        deny_access(actor=actor, operation='set_membership', target=user.pk, reason='authenticated_actor_required')
     actor = User.objects.select_for_update().get(pk=actor.pk)
     user = User.objects.select_for_update().get(pk=user.pk)
     if not can_manage_membership(actor, user, team):
-        raise PermissionDenied('You can only manage ordinary members of your own team.')
+        deny_access(actor=actor, operation='set_membership', target=user.pk, reason='membership_not_authorized')
     audit_actor = snapshot_actor(actor)
     previous_team_id = user.team_id
     previous_lead = user.is_team_lead

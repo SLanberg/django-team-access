@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
-from django.core.exceptions import PermissionDenied
+from config.access_logging import deny_access
 from django.db.models import Q
 from django.db import transaction
 from django.http import Http404, HttpResponseRedirect, JsonResponse
@@ -57,10 +57,10 @@ class BlockingAdminMixin:
         if self.opts.model_name == 'staffmembership' and not target.is_staff:
             raise Http404
         if self.opts.model_name == 'user' and not request.user.is_superuser:
-            raise PermissionDenied
+            deny_access(request=request, target=target.pk, reason='superuser_required')
         actor = User.objects.select_for_update().get(pk=request.user.pk)
         if not can_set_blocked(actor, target, operation):
-            raise PermissionDenied
+            deny_access(request=request, target=target.pk, reason='target_not_authorized')
         blocked = operation == 'block'
         if target.is_blocked != blocked:
             target.is_blocked = blocked
@@ -200,7 +200,7 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
     @transaction.atomic
     def user_change_password(self, request, id, form_url=''):
         if not request.user.is_superuser:
-            raise PermissionDenied('Only superusers may change another user’s password.')
+            deny_access(request=request, target=id, reason='superuser_required')
         obj = self.get_object(request, id)
         actor_for_request(request)
         old_password = obj.password if obj else None
@@ -295,7 +295,7 @@ class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin)
     @transaction.atomic
     def customer_export(self, request, object_id):
         if not request.user.has_perm('accounts.export_customer'):
-            raise PermissionDenied
+            deny_access(request=request, target=object_id, reason='export_permission_required')
         try:
             customer = Customer.objects.select_for_update().get(
                 pk=object_id, is_staff=False, is_superuser=False,
@@ -344,7 +344,7 @@ class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin)
     def save_model(self, request, obj, form, change):
         previous = User.objects.select_for_update().get(pk=obj.pk) if change else None
         if previous and (previous.is_staff or previous.is_superuser):
-            raise PermissionDenied
+            deny_access(request=request, target=obj.pk, reason='customer_only')
         if not change:
             obj.set_unusable_password()
         super().save_model(request, obj, form, change)

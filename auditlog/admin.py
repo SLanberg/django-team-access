@@ -1,7 +1,7 @@
 import json
 
 from django.contrib import admin
-from django.core.exceptions import PermissionDenied
+from config.access_logging import deny_access
 from django.http import HttpResponse, HttpResponseBadRequest
 from .exports import write_export
 
@@ -51,7 +51,7 @@ class ActionHistoryAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
 
     def changelist_view(self, request, extra_context=None):
         if not self.has_view_permission(request):
-            raise PermissionDenied
+            deny_access(request=request, target='auditlog.logentry', reason='superuser_required')
         try:
             filter_dates(LogEntry.objects.none(), request.GET)
         except ValueError as exc:
