@@ -39,7 +39,7 @@ class CustomerAdminTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.customer.refresh_from_db()
         self.assertEqual(self.customer.first_name, 'Updated')
-        self.assertTrue(self.customer.is_blocked)
+        self.assertFalse(self.customer.is_blocked)
         self.assertFalse(self.customer.is_staff)
         self.assertFalse(self.customer.is_superuser)
         self.assertFalse(self.customer.is_team_lead)

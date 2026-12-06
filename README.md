@@ -125,7 +125,7 @@ Leads manage membership in Admin's Staff memberships section by changing only th
 The full Users editor is restricted to superusers, regardless of `change_user`.
 The separate Customers section uses the `accounts.view_customer`, `add_customer`,
 `change_customer`, and `delete_customer` permissions assigned through team groups.
-Customer forms expose names, email, activation, and blocking only. Newly created
+Customer forms expose names, email, activation, and read-only blocked status. Newly created
 customers have unusable passwords; credential management remains with superusers.
 Customer URLs never expose staff records. Membership access is based on the lead
 role and active team, independently of customer permissions.
@@ -169,8 +169,8 @@ completion does not establish that every admin view honors team permissions;
 assign the new customer permissions explicitly to the teams that need them.
 Removing membership or deactivating a team now revokes all team-derived rights.
 
-`is_blocked` applies to customers and prevents authentication, including reuse of
-existing sessions. Use `is_active=False` to deactivate staff. Deleting a team
+`is_blocked` applies to all account types and prevents authentication, including
+reuse of existing sessions. Block/unblock commands enforce the role hierarchy. Deleting a team
 with members is prevented; reassign its members first.
 
 Deactivating a team immediately revokes permissions inherited through its groups
@@ -358,3 +358,30 @@ membership baseline for existing staff. A baseline's timestamp is its observatio
 time, not the original joining date. Legacy events remain separate events rather
 than inventing groupings for old transfers. Future snapshots capture the complete
 result of each membership update.
+
+### Customer operations
+
+Block, unblock, and JSON export require separate team permissions:
+`accounts.block_customer`, `accounts.unblock_customer`, `accounts.export_customer`.
+Each uses a CSRF-protected POST endpoint. Customer routes remain customer-only;
+staff blocking uses the Staff memberships section, while superusers can use Users.
+
+Staff can block/unblock customers with the corresponding customer permission.
+Team leads can additionally block/unblock ordinary staff across teams with `accounts.block_staffmembership` / `accounts.unblock_staffmembership`.
+Leads cannot block/unblock other leads or themselves.
+Only superusers can block/unblock leads or superusers; superusers can target anyone.
+The same hierarchy applies to unblocking. Blocked accounts cannot log in or keep
+using existing sessions. Blocking does not alter active status or membership.
+
+Open an individual record under Accounts → Customers, Staff memberships, or Users.
+The top tools area beside History shows **Block account** when unblocked and
+**Unblock account** when blocked, if authorized. Customer pages also offer
+**Export customer** with its separate permission. The blocked status is read-only;
+changes go through these commands and their audit records.
+Block/unblock audit actual state transitions atomically with the change.
+
+The export fields are exactly `id`, `email`, `first_name`, `last_name`,
+`is_active`, `is_blocked`, `created_at`, and `last_login`. Dates are ISO 8601
+strings; `last_login` may be null. Credentials, grants, and membership are excluded.
+Export audit events retain the customer ID and operation, never customer names,
+emails, or exported values.

@@ -7,7 +7,7 @@ from .exports import filter_period
 from .models import LogEntry
 
 ACTIONS = {
-    'EXPORT': 'Exported', 'VIEW': 'Viewed', 'CREATE': 'Created', 'UPDATE': 'Updated', 'DELETE': 'Deleted',
+    'BLOCK': 'Blocked', 'UNBLOCK': 'Unblocked', 'EXPORT': 'Exported', 'VIEW': 'Viewed', 'CREATE': 'Created', 'UPDATE': 'Updated', 'DELETE': 'Deleted',
     'ACTIVATE': 'Activated', 'DEACTIVATE': 'Deactivated', 'ADD_MEMBER': 'Added a member',
     'REMOVE_MEMBER': 'Removed a member', 'ASSIGN_LEAD': 'Assigned a team lead',
     'REMOVE_LEAD': 'Removed a team lead', 'LINK_GROUP': 'Linked a permission group',

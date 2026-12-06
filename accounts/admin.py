@@ -3,15 +3,75 @@ from django.contrib.auth.admin import UserAdmin
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.db import transaction
+from django.http import Http404, HttpResponseRedirect, JsonResponse
+from django.urls import path, reverse
+from django.views.decorators.http import require_POST
 
 from teams.permissions import can_manage_membership, has_active_team
 from teams.services import set_membership
 from teams.audit import ExplicitLogAdminMixin, actor_for_request, membership_events, record
+from .blocking import can_set_blocked
 from .forms import AccountChangeForm, AccountCreationForm
 from .models import Customer, StaffMembership, User
 
 
-class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
+class BlockingAdminMixin:
+    change_form_template = 'admin/accounts/account_change_form.html'
+
+    def blocking_urls(self):
+        return [
+            path('<int:object_id>/' + operation + '/',
+                 self.admin_site.admin_view(require_POST(
+                     lambda request, object_id, operation=operation:
+                         self.blocking_operation(request, object_id, operation)
+                 )), name=f'{self.opts.app_label}_{self.opts.model_name}_{operation}')
+            for operation in ('block', 'unblock')
+        ]
+
+    def get_urls(self):
+        return self.blocking_urls() + super().get_urls()
+
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        obj = self.get_object(request, object_id)
+        buttons = []
+        if obj:
+            operation = 'unblock' if obj.is_blocked else 'block'
+            if can_set_blocked(request.user, obj, operation):
+                buttons.append({
+                    'label': f'{operation.capitalize()} account',
+                    'url': reverse(f'admin:{self.opts.app_label}_{self.opts.model_name}_{operation}', args=[obj.pk]),
+                })
+        return super().change_view(request, object_id, form_url, {
+            **(extra_context or {}), 'blocking_buttons': buttons,
+        })
+
+    @transaction.atomic
+    def blocking_operation(self, request, object_id, operation):
+        try:
+            target = User.objects.select_for_update().get(pk=object_id)
+        except User.DoesNotExist:
+            raise Http404
+        # Preserve the type boundaries of each back-office section.
+        if self.opts.model_name == 'customer' and target.is_staff:
+            raise Http404
+        if self.opts.model_name == 'staffmembership' and not target.is_staff:
+            raise Http404
+        if self.opts.model_name == 'user' and not request.user.is_superuser:
+            raise PermissionDenied
+        actor = User.objects.select_for_update().get(pk=request.user.pk)
+        if not can_set_blocked(actor, target, operation):
+            raise PermissionDenied
+        blocked = operation == 'block'
+        if target.is_blocked != blocked:
+            target.is_blocked = blocked
+            target.save(update_fields=['is_blocked'])
+            record(actor, target, 'BLOCK' if blocked else 'UNBLOCK')
+        return HttpResponseRedirect(reverse(
+            f'admin:{self.opts.app_label}_{self.opts.model_name}_changelist',
+        ))
+
+
+class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
     audit_handles_update = True
     form = AccountChangeForm
     add_form = AccountCreationForm
@@ -19,7 +79,7 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
     list_filter = ('is_staff', 'is_active', 'is_blocked', 'is_team_lead', 'team')
     search_fields = ('email', 'first_name', 'last_name')
     ordering = ('email',)
-    readonly_fields = ('id', 'created_at', 'last_login', 'team_history')
+    readonly_fields = ('id', 'created_at', 'last_login', 'team_history', 'is_blocked')
     filter_horizontal = ()
     fieldsets = (
         (None, {'fields': ('id', 'email', 'first_name', 'last_name', 'password')}),
@@ -88,7 +148,7 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         if not request.user.is_superuser:
-            return ('email', 'first_name', 'last_name', 'team_history')
+            return ('email', 'first_name', 'last_name', 'team_history', 'is_blocked')
         return super().get_readonly_fields(request, obj)
 
     def get_list_filter(self, request):
@@ -172,20 +232,34 @@ class SuperuserAccountAdmin(AccountAdmin):
 @admin.register(StaffMembership)
 class StaffMembershipAdmin(AccountAdmin):
     """Role-scoped membership commands; no identity or credential editing."""
-    list_display = ('email', 'first_name', 'last_name', 'team', 'is_team_lead')
+    list_display = ('email', 'first_name', 'last_name', 'team', 'is_team_lead', 'is_blocked')
     actions = None
 
+    def _can_operate_staff(self, request):
+        return self._is_lead(request) and any(
+            request.user.has_perm(f'accounts.{operation}_staffmembership')
+            for operation in ('block', 'unblock')
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return super().has_view_permission(request, obj) or (
+            self._can_operate_staff(request) and (obj is None or obj.is_staff and not obj.is_superuser)
+        )
+
     def get_queryset(self, request):
+        if self._can_operate_staff(request):
+            return StaffMembership.objects.filter(is_staff=True, is_superuser=False).select_related('team')
         return super().get_queryset(request).filter(is_staff=True)
 
     def get_fieldsets(self, request, obj=None):
         return (
             (None, {'fields': ('email', 'first_name', 'last_name')}),
             ('Team', {'fields': ('team', 'team_history')}),
+            ('Status', {'fields': ('is_blocked',)}),
         )
 
     def get_readonly_fields(self, request, obj=None):
-        return ('email', 'first_name', 'last_name', 'team_history')
+        return ('email', 'first_name', 'last_name', 'team_history', 'is_blocked')
 
     def has_add_permission(self, request):
         return False
@@ -199,11 +273,50 @@ class StaffMembershipAdmin(AccountAdmin):
     def get_urls(self):
         # UserAdmin's password route has a global name shared across registrations.
         # Membership pages must not register that credential-management route.
-        return admin.ModelAdmin.get_urls(self)
+        return self.blocking_urls() + admin.ModelAdmin.get_urls(self)
 
 
 @admin.register(Customer)
-class CustomerAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
+class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin):
+    change_form_template = 'admin/accounts/customer_change_form.html'
+    readonly_fields = ('is_blocked',)
+
+    def get_urls(self):
+        return [path('<int:object_id>/export/',
+                     self.admin_site.admin_view(require_POST(self.customer_export)),
+                     name='accounts_customer_export')] + super().get_urls()
+
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        return super().change_view(request, object_id, form_url, {
+            **(extra_context or {}),
+            'customer_operations': ['export'] if request.user.has_perm('accounts.export_customer') else [],
+        })
+
+    @transaction.atomic
+    def customer_export(self, request, object_id):
+        if not request.user.has_perm('accounts.export_customer'):
+            raise PermissionDenied
+        try:
+            customer = Customer.objects.select_for_update().get(
+                pk=object_id, is_staff=False, is_superuser=False,
+            )
+        except Customer.DoesNotExist:
+            raise Http404
+        actor = actor_for_request(request)
+        # Explicit allowlist: never serialize the model or credentials wholesale.
+        payload = {
+            'id': customer.pk, 'email': customer.email,
+            'first_name': customer.first_name, 'last_name': customer.last_name,
+            'is_active': customer.is_active, 'is_blocked': customer.is_blocked,
+            'created_at': customer.created_at.isoformat(),
+            'last_login': customer.last_login.isoformat() if customer.last_login else None,
+        }
+        response = JsonResponse(payload)
+        response['Content-Disposition'] = f'attachment; filename="customer-{customer.pk}.json"'
+        response['Cache-Control'] = 'no-store'
+        record(actor, customer, 'EXPORT', object_label=f'Customer #{customer.pk}')
+        return response
+
     # ModelAdmin deliberately supplies no password-change endpoint.
     fields = ('email', 'first_name', 'last_name', 'is_active', 'is_blocked')
     list_display = ('email', 'first_name', 'last_name', 'is_active', 'is_blocked')
@@ -215,7 +328,12 @@ class CustomerAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
         return super().get_queryset(request).filter(is_staff=False, is_superuser=False)
 
     def has_view_permission(self, request, obj=None):
-        return (obj is None or not obj.is_staff and not obj.is_superuser) and super().has_view_permission(request, obj)
+        return (obj is None or not obj.is_staff and not obj.is_superuser) and (
+            super().has_view_permission(request, obj) or any(
+                request.user.has_perm(f'accounts.{operation}_customer')
+                for operation in ('block', 'unblock', 'export')
+            )
+        )
 
     def has_change_permission(self, request, obj=None):
         return (obj is None or not obj.is_staff and not obj.is_superuser) and super().has_change_permission(request, obj)

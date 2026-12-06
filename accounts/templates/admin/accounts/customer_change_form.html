@@ -1,0 +1,7 @@
+{% extends "admin/accounts/account_change_form.html" %}
+{% block object-tools-items %}
+{{ block.super }}
+{% for operation in customer_operations %}{% if operation == 'export' %}
+<li><form method="post" action="{% url 'admin:accounts_customer_'|add:operation original.pk %}">{% csrf_token %}<button type="submit">{{ operation|capfirst }} customer</button></form></li>
+{% endif %}{% endfor %}
+{% endblock %}

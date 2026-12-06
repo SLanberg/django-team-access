@@ -11,7 +11,7 @@ from auditlog.models import LogEntry
 
 EVENTS = (
     'CREATE', 'UPDATE', 'DEACTIVATE', 'LINK_GROUP', 'UNLINK_GROUP',
-    'ADD_MEMBER', 'REMOVE_MEMBER', 'ASSIGN_LEAD', 'REMOVE_LEAD', 'VIEW', 'ACTIVATE', 'DELETE',
+    'ADD_MEMBER', 'REMOVE_MEMBER', 'ASSIGN_LEAD', 'REMOVE_LEAD', 'VIEW', 'ACTIVATE', 'DELETE', 'BLOCK', 'UNBLOCK', 'EXPORT',
 )
 
 
@@ -33,14 +33,14 @@ def actor_for_request(request):
     return request.audit_actor
 
 
-def record(actor, obj, event, **details):
+def record(actor, obj, event, *, object_label=None, **details):
     if event not in EVENTS:
         raise ValueError(f'Unsupported audit event: {event}')
     actor = snapshot_actor(actor)
     return LogEntry.objects.create(
         user_email=actor.user_email, team_name=actor.team_name, action=event,
         object_id=str(obj.pk) if obj.pk is not None else None,
-        object_repr=str(obj)[:200],
+        object_repr=(str(obj) if object_label is None else object_label)[:200],
         changes={'object_type': obj._meta.concrete_model._meta.label_lower, **details},
     )
 

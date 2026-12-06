@@ -89,3 +89,50 @@ class AdminBrowserTests(StaticLiveServerTestCase):
                 expect(history.locator('table')).not_to_be_visible()
             finally:
                 browser.close()
+
+    def test_account_block_buttons_work_for_staff_leads_and_superusers(self):
+        """Catches buttons rendered without working POST forms in the back office."""
+        from django.contrib.auth.models import Group, Permission
+        from teams.models import Team
+        from .testing import create_account
+
+        team = Team.objects.create(name='Browser blockers')
+        group = Group.objects.create(name='Browser blocking grants')
+        team.groups.add(group)
+        group.permissions.set(Permission.objects.filter(
+            content_type__app_label='accounts',
+            codename__in=['block_customer', 'unblock_customer',
+                          'block_staffmembership', 'unblock_staffmembership'],
+        ))
+        operator = create_account('browser-operator@example.com', is_staff=True, team=team)
+        lead = create_account('browser-lead@example.com', is_staff=True, is_team_lead=True, team=team)
+        root = create_account('browser-root@example.com', is_staff=True, is_superuser=True)
+        customer = create_account('browser-client@example.com')
+        staff = create_account('browser-staff@example.com', is_staff=True)
+        other_root = create_account('browser-other-root@example.com', is_staff=True, is_superuser=True)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                for actor, target, section in ((operator, customer, 'customer'),
+                                               (lead, staff, 'staffmembership'),
+                                               (root, other_root, 'user')):
+                    context = browser.new_context()
+                    page = context.new_page()
+                    page.goto(self.live_server_url + '/admin/login/')
+                    page.get_by_label('Email:', exact=True).fill(actor.email)
+                    page.get_by_label('Password:', exact=True).fill(PASSWORD)
+                    page.get_by_role('button', name='Log in', exact=True).click()
+                    expect(page).to_have_url(self.live_server_url + '/admin/')
+                    detail = f'{self.live_server_url}/admin/accounts/{section}/{target.pk}/change/'
+                    page.goto(detail)
+                    page.get_by_role('button', name='Block account', exact=True).click()
+                    expect(page).to_have_url(f'{self.live_server_url}/admin/accounts/{section}/')
+                    page.goto(detail)
+                    expect(page.get_by_role('button', name='Unblock account', exact=True)).to_be_visible()
+                    page.get_by_role('button', name='Unblock account', exact=True).click()
+                    expect(page).to_have_url(f'{self.live_server_url}/admin/accounts/{section}/')
+                    page.goto(detail)
+                    expect(page.get_by_role('button', name='Block account', exact=True)).to_be_visible()
+                    context.close()
+            finally:
+                browser.close()

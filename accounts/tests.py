@@ -64,13 +64,12 @@ class AccountIdentityTests(TestCase):
                     User.objects.bulk_create([User(email=email, first_name=first, last_name=last)])
                 self.assertFalse(User.objects.filter(email=email).exists())
 
-    def test_customers_cannot_join_teams_and_staff_cannot_be_blocked(self):
+    def test_customers_cannot_join_teams_and_leads_require_teams(self):
         """Catches invalid role combinations becoming persisted accounts."""
         from teams.models import Team
         team = Team.objects.create(name='Identity checks')
         for fields in ({'team': team}, {'is_team_lead': True},
-                       {'is_staff': True, 'is_team_lead': True},
-                       {'is_staff': True, 'is_blocked': True}):
+                       {'is_staff': True, 'is_team_lead': True}):
             with self.subTest(fields=fields):
                 with self.assertRaises(ValidationError):
                     create_account('invalid-role@example.com', **fields)

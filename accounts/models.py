@@ -89,10 +89,6 @@ class User(AbstractBaseUser, PermissionsMixin):
                 condition=models.Q(is_superuser=False) | models.Q(is_staff=True),
                 name='superusers_are_staff',
             ),
-            models.CheckConstraint(
-                condition=models.Q(is_blocked=False) | models.Q(is_staff=False),
-                name='blocked_accounts_are_customers',
-            ),
         ]
 
     def clean(self):
@@ -111,8 +107,6 @@ class User(AbstractBaseUser, PermissionsMixin):
             errors['is_team_lead'] = 'A team lead must be a staff member with a team.'
         if self.is_superuser and not self.is_staff:
             errors['is_staff'] = 'Superusers must be staff.'
-        if self.is_blocked and self.is_staff:
-            errors['is_blocked'] = 'Blocking applies to customers. Deactivate staff instead.'
         if errors:
             raise ValidationError(errors)
 
@@ -158,6 +152,11 @@ class Customer(User):
         proxy = True
         verbose_name = 'customer'
         verbose_name_plural = 'customers'
+        permissions = [
+            ('block_customer', 'Can block customer'),
+            ('unblock_customer', 'Can unblock customer'),
+            ('export_customer', 'Can export customer data'),
+        ]
 
 
 class StaffMembership(User):
@@ -166,3 +165,7 @@ class StaffMembership(User):
         verbose_name = 'staff membership'
         verbose_name_plural = 'staff memberships'
         default_permissions = ()
+        permissions = [
+            ('block_staffmembership', 'Can block staff account'),
+            ('unblock_staffmembership', 'Can unblock staff account'),
+        ]
