@@ -76,9 +76,10 @@ class TeamHistoryTests(TestCase):
         """Catches exposing another team's profile or hiding history in the lead form."""
         self.save_profile(team=self.support.pk)
         self.client.force_login(self.lead)
+        self.url = reverse('admin:accounts_staffmembership_change', args=[self.member.pk])
         self.assertContains(self.client.get(self.url), '<summary>Team history</summary>', html=True)
         outsider = create_account('outsider@example.com', is_staff=True, team=self.sales)
-        denied = self.client.get(reverse('admin:accounts_user_change', args=[outsider.pk]))
+        denied = self.client.get(reverse('admin:accounts_staffmembership_change', args=[outsider.pk]))
         self.assertNotContains(denied, 'Team history', status_code=302)
         self.client.logout()
         self.assertEqual(self.client.get(self.url).status_code, 302)

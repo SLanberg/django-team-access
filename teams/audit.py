@@ -41,7 +41,7 @@ def record(actor, obj, event, **details):
         user_email=actor.user_email, team_name=actor.team_name, action=event,
         object_id=str(obj.pk) if obj.pk is not None else None,
         object_repr=str(obj)[:200],
-        changes={'object_type': obj._meta.label_lower, **details},
+        changes={'object_type': obj._meta.concrete_model._meta.label_lower, **details},
     )
 
 
@@ -104,7 +104,7 @@ class ExplicitLogAdminMixin:
             obj = response.context_data.get('original')
             # Browsing the audit trail must not generate another audit entry.
             if obj and not isinstance(obj, LogEntry) and (request.user.is_superuser or (
-                obj._meta.label_lower == 'accounts.user' and obj.is_staff
+                obj._meta.concrete_model._meta.label_lower == 'accounts.user' and obj.is_staff
             )):
                 # Rendering failures are failed reads, not VIEW events.
                 response.render()
@@ -119,7 +119,7 @@ class ExplicitLogAdminMixin:
         if not self.has_view_or_change_permission(request, obj):
             raise PermissionDenied
         entries = LogEntry.objects.filter(
-            object_id=str(obj.pk), changes__object_type=self.opts.label_lower,
+            object_id=str(obj.pk), changes__object_type=self.opts.concrete_model._meta.label_lower,
         ).order_by('created_at', 'pk')
         paginator = self.get_paginator(request, entries, 100)
         page_obj = paginator.get_page(request.GET.get('p', 1))

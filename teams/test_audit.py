@@ -84,7 +84,7 @@ class ActionHistoryTests(TestCase):
     def test_lead_membership_requests_record_once_without_update(self):
         """Catches a service event being duplicated by native admin change logging."""
         self.client.force_login(self.lead)
-        url = reverse('admin:accounts_user_change', args=[self.member.pk])
+        url = reverse('admin:accounts_staffmembership_change', args=[self.member.pk])
         for team in (str(self.team.pk), str(self.team.pk), ''):
             self.assertEqual(self.client.post(url, {'team': team, '_save': 'Save'}).status_code, 302)
         self.assertEqual(self.events(), ['ADD_MEMBER', 'REMOVE_MEMBER'])
@@ -124,7 +124,7 @@ class ActionHistoryTests(TestCase):
     def test_lead_can_view_a_staff_profile_with_one_view_entry(self):
         """Catches read logging being restricted to superusers instead of authorized viewers."""
         self.client.force_login(self.lead)
-        response = self.client.get(reverse('admin:accounts_user_change', args=[self.member.pk]))
+        response = self.client.get(reverse('admin:accounts_staffmembership_change', args=[self.member.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.events(), ['VIEW'])
         self.assertEqual(LogEntry.objects.get().user_email, self.lead.email)
@@ -168,7 +168,7 @@ class ActionHistoryTests(TestCase):
         self.client.force_login(self.lead)
         self.assertEqual(self.client.post(reverse('admin:teams_team_add'), {'name': 'Denied'}).status_code, 403)
         # The scoped queryset conceals this account and redirects instead of exposing it.
-        self.assertEqual(self.client.get(reverse('admin:accounts_user_change', args=[self.admin.pk])).status_code, 302)
+        self.assertEqual(self.client.get(reverse('admin:accounts_staffmembership_change', args=[self.admin.pk])).status_code, 302)
         self.client.logout()
         self.assertEqual(self.client.get(reverse('admin:accounts_user_change', args=[self.member.pk])).status_code, 302)
         self.assertEqual(self.events(), [])

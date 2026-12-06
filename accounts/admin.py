@@ -8,10 +8,9 @@ from teams.permissions import can_manage_membership, has_active_team
 from teams.services import set_membership
 from teams.audit import ExplicitLogAdminMixin, actor_for_request, membership_events, record
 from .forms import AccountChangeForm, AccountCreationForm
-from .models import User
+from .models import Customer, StaffMembership, User
 
 
-@admin.register(User)
 class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
     audit_handles_update = True
     form = AccountChangeForm
@@ -151,3 +150,90 @@ class AccountAdmin(ExplicitLogAdminMixin, UserAdmin):
             if old_password != obj.password:
                 record(actor_for_request(request), obj, 'UPDATE', changes={'password': {'changed': True}})
         return response
+
+
+@admin.register(User)
+class SuperuserAccountAdmin(AccountAdmin):
+    """The unrestricted identity editor never consumes team permission grants."""
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        return queryset if request.user.is_superuser else queryset.none()
+
+
+@admin.register(StaffMembership)
+class StaffMembershipAdmin(AccountAdmin):
+    """Role-scoped membership commands; no identity or credential editing."""
+    list_display = ('email', 'first_name', 'last_name', 'team', 'is_team_lead')
+    actions = None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(is_staff=True)
+
+    def get_fieldsets(self, request, obj=None):
+        return (
+            (None, {'fields': ('email', 'first_name', 'last_name')}),
+            ('Team', {'fields': ('team', 'team_history')}),
+        )
+
+    def get_readonly_fields(self, request, obj=None):
+        return ('email', 'first_name', 'last_name', 'team_history')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        set_membership(actor=request.user, user=obj, team=obj.team)
+
+    def get_urls(self):
+        # UserAdmin's password route has a global name shared across registrations.
+        # Membership pages must not register that credential-management route.
+        return admin.ModelAdmin.get_urls(self)
+
+
+@admin.register(Customer)
+class CustomerAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
+    # ModelAdmin deliberately supplies no password-change endpoint.
+    fields = ('email', 'first_name', 'last_name', 'is_active', 'is_blocked')
+    list_display = ('email', 'first_name', 'last_name', 'is_active', 'is_blocked')
+    list_filter = ('is_active', 'is_blocked')
+    search_fields = ('email', 'first_name', 'last_name')
+    audit_handles_update = True
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(is_staff=False, is_superuser=False)
+
+    def has_view_permission(self, request, obj=None):
+        return (obj is None or not obj.is_staff and not obj.is_superuser) and super().has_view_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return (obj is None or not obj.is_staff and not obj.is_superuser) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return (obj is None or not obj.is_staff and not obj.is_superuser) and super().has_delete_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        previous = User.objects.select_for_update().get(pk=obj.pk) if change else None
+        if previous and (previous.is_staff or previous.is_superuser):
+            raise PermissionDenied
+        if not change:
+            obj.set_unusable_password()
+        super().save_model(request, obj, form, change)
+        if previous:
+            changes = {
+                field: {'before': getattr(previous, field), 'after': getattr(obj, field)}
+                for field in self.fields if getattr(previous, field) != getattr(obj, field)
+            }
+            if changes:
+                record(actor_for_request(request), obj, 'UPDATE', changes=changes)

@@ -151,3 +151,18 @@ class LegacyAccessSnapshot(models.Model):
     user_id = models.PositiveBigIntegerField(unique=True)
     grants = models.JSONField()
     created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+
+class Customer(User):
+    class Meta:
+        proxy = True
+        verbose_name = 'customer'
+        verbose_name_plural = 'customers'
+
+
+class StaffMembership(User):
+    class Meta:
+        proxy = True
+        verbose_name = 'staff membership'
+        verbose_name_plural = 'staff memberships'
+        default_permissions = ()

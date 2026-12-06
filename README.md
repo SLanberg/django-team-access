@@ -119,9 +119,16 @@ Only superusers can create teams or edit their names and descriptions in Admin.
 Each staff member may
 belong to one team; a team may have multiple leads. Staff without a team are
 available for assignment and have no permissions. Leads cannot move members
-between teams, manage other leads, create accounts, change passwords, or edit
-status, permissions, or groups. Only superusers can do those administrative tasks.
-Leads manage membership in Admin's Users section by changing the Team field.
+between teams, manage other leads, create staff accounts, change passwords, or edit
+staff status, permissions, or groups. Only superusers can do those administrative tasks.
+Leads manage membership in Admin's Staff memberships section by changing only the Team field.
+The full Users editor is restricted to superusers, regardless of `change_user`.
+The separate Customers section uses the `accounts.view_customer`, `add_customer`,
+`change_customer`, and `delete_customer` permissions assigned through team groups.
+Customer forms expose names, email, activation, and blocking only. Newly created
+customers have unusable passwords; credential management remains with superusers.
+Customer URLs never expose staff records. Membership access is based on the lead
+role and active team, independently of customer permissions.
 
 The authentication backend reads permissions exclusively from active team groups.
 Direct `groups` and `user_permissions` fields inherited from Django remain in the
@@ -159,7 +166,7 @@ matching previous release, with subsequent writes reconciled before restoration.
 
 Verify representative staff workflows before reopening traffic. Migration
 completion does not establish that every admin view honors team permissions;
-existing superuser/lead restrictions on the Users screen remain a separate issue.
+assign the new customer permissions explicitly to the teams that need them.
 Removing membership or deactivating a team now revokes all team-derived rights.
 
 `is_blocked` applies to customers and prevents authentication, including reuse of

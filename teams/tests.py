@@ -178,7 +178,7 @@ class LeadAdminTests(TeamScenario):
 
     def test_lead_only_sees_own_staff_and_available_staff_in_account_list(self):
         """Catches exposing other teams, customers, or administrators in the account list."""
-        response = self.client.get(reverse('admin:accounts_user_changelist'))
+        response = self.client.get(reverse('admin:accounts_staffmembership_changelist'))
         self.assertEqual(response.status_code, 200)
         for email in ('member@example.com', 'available@example.com', 'second-lead@example.com'):
             self.assertContains(response, email)
@@ -187,7 +187,7 @@ class LeadAdminTests(TeamScenario):
 
     def test_lead_can_assign_and_remove_staff_through_admin(self):
         """Catches a UI save reporting success without applying the requested membership."""
-        url = reverse('admin:accounts_user_change', args=[self.available.pk])
+        url = reverse('admin:accounts_staffmembership_change', args=[self.available.pk])
         for destination, expected in ((str(self.support.pk), self.support), ('', None)):
             with self.subTest(destination=destination):
                 response = self.client.post(url, {'team': destination, '_save': 'Save'})
@@ -197,7 +197,7 @@ class LeadAdminTests(TeamScenario):
 
     def test_forged_account_fields_cannot_escalate_or_rewrite_an_identity(self):
         """Catches hidden fields still being accepted by the server during membership edits."""
-        response = self.client.post(reverse('admin:accounts_user_change', args=[self.available.pk]), {
+        response = self.client.post(reverse('admin:accounts_staffmembership_change', args=[self.available.pk]), {
             'team': self.support.pk, 'email': 'stolen@example.com',
             'first_name': 'Stolen', 'last_name': 'Identity', 'password': 'plaintext',
             'is_superuser': 'on', 'is_team_lead': 'on', 'is_blocked': 'on',
@@ -220,7 +220,7 @@ class LeadAdminTests(TeamScenario):
 
     def test_forged_destination_cannot_transfer_an_own_member(self):
         """Catches accepting a team ID omitted from the lead's visible choices."""
-        response = self.client.post(reverse('admin:accounts_user_change', args=[self.member.pk]), {
+        response = self.client.post(reverse('admin:accounts_staffmembership_change', args=[self.member.pk]), {
             'team': self.sales.pk, '_save': 'Save',
         })
         self.assertEqual(response.status_code, 200)
@@ -233,7 +233,7 @@ class LeadAdminTests(TeamScenario):
         for target in (self.outsider, self.second_lead, self.admin, self.customer):
             with self.subTest(target=target.email):
                 before = User.objects.filter(pk=target.pk).values().get()
-                response = self.client.post(reverse('admin:accounts_user_change', args=[target.pk]), {
+                response = self.client.post(reverse('admin:accounts_staffmembership_change', args=[target.pk]), {
                     'team': '', 'email': 'stolen@example.com', '_save': 'Save',
                 })
                 self.assertIn(response.status_code, (302, 403, 404))
@@ -428,9 +428,9 @@ class TeamDeactivationTests(TeamScenario):
                 self.assertEqual(self.client.get(team_url).status_code, 200)
                 Team.objects.filter(pk=self.support.pk).update(is_active=False)
                 self.assertEqual(self.client.get(team_url).status_code, 403)
-                self.assertEqual(self.client.get(reverse('admin:accounts_user_changelist')).status_code, 403)
+                self.assertEqual(self.client.get(reverse('admin:accounts_staffmembership_changelist')).status_code, 403)
                 response = self.client.post(
-                    reverse('admin:accounts_user_change', args=[self.available.pk]),
+                    reverse('admin:accounts_staffmembership_change', args=[self.available.pk]),
                     {'team': self.support.pk, '_save': 'Save'},
                 )
                 self.assertEqual(response.status_code, 403)
