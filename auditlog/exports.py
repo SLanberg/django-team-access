@@ -39,6 +39,7 @@ def write_export(queryset, output, format):
     else:
         output.write('[')
     first = True
+    count = 0
     for entry in queryset.iterator():
         row = {field: getattr(entry, field) for field in FIELDS}
         if writer:
@@ -50,5 +51,7 @@ def write_export(queryset, output, format):
         else:
             output.write(('' if first else ',') + json.dumps(row, cls=DjangoJSONEncoder, ensure_ascii=False))
         first = False
+        count += 1
     if not writer:
         output.write(']\n')
+    return count

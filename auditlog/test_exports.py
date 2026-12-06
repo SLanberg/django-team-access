@@ -77,7 +77,7 @@ class ExportTests(TestCase):
                     call_command('export_history_by_period', '--start', start, '--end', end, '--output', str(path))
                 self.assertFalse(path.exists())
 
-    def test_admin_exports_all_filtered_results_in_both_formats_without_writing_logs(self):
+    def test_admin_exports_filtered_results_and_logs_each_download(self):
         """Catches ignored search/filter combinations and exporting only the visible page."""
         self.client.force_login(self.admin)
         url = reverse('admin:auditlog_logentry_changelist')
@@ -95,7 +95,17 @@ class ExportTests(TestCase):
             rows = json.loads(response.content) if format == 'json' else list(csv.DictReader(io.StringIO(response.content.decode())))
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]['user_email'], 'old@example.com')
-        self.assertEqual(LogEntry.objects.count(), 4)
+            entry = LogEntry.objects.filter(action='EXPORT').latest('pk')
+            self.assertEqual(entry.user_email, self.admin.email)
+            self.assertEqual(entry.team_name, self.admin.team.name if self.admin.team_id else None)
+            self.assertEqual(entry.object_type, 'auditlog.logentry')
+            self.assertEqual(entry.object_repr, 'Audit history')
+            self.assertIsNone(entry.object_id)
+            self.assertEqual(entry.changes['format'], format)
+            self.assertEqual(entry.changes['row_count'], 1)
+            self.assertEqual(entry.changes['filters'], {key: [value] for key, value in filters.items()})
+        self.assertEqual(LogEntry.objects.filter(action='EXPORT').count(), 2)
+        self.assertEqual(LogEntry.objects.count(), 6)
 
     def test_admin_export_rejects_staff_anonymous_and_invalid_parameters(self):
         """Catches direct download URLs bypassing superuser access or date validation."""
@@ -106,6 +116,27 @@ class ExportTests(TestCase):
         self.client.force_login(self.admin)
         for params in ({'export': 'xml'}, {'export': 'json', 'start_date': 'bad'}):
             self.assertEqual(self.client.get(url, params).status_code, 400)
+
+        self.assertFalse(LogEntry.objects.filter(action='EXPORT').exists())
+
+    def test_admin_export_records_empty_download_without_exporting_its_own_entry(self):
+        """Catches skipped empty downloads and audit entries leaking into their own file."""
+        self.client.force_login(self.admin)
+        url = reverse('admin:auditlog_logentry_changelist')
+        response = self.client.get(url, {'export': 'json'})
+        self.assertEqual(len(json.loads(response.content)), 4)
+        self.assertEqual(LogEntry.objects.get(action='EXPORT').changes['row_count'], 4)
+        response = self.client.get(url, {'staff_email': 'missing@example.com', 'export': 'json'})
+        self.assertEqual(json.loads(response.content), [])
+        self.assertEqual(LogEntry.objects.filter(action='EXPORT').latest('pk').changes['row_count'], 0)
+
+    def test_admin_export_failure_does_not_record_success(self):
+        """Catches logging an export before file generation succeeds."""
+        self.client.force_login(self.admin)
+        with patch('auditlog.admin.write_export', side_effect=OSError('Export failed')):
+            with self.assertRaises(OSError):
+                self.client.get(reverse('admin:auditlog_logentry_changelist'), {'export': 'json'})
+        self.assertFalse(LogEntry.objects.filter(action='EXPORT').exists())
 
     def test_empty_exports_are_valid_and_csv_formula_text_is_inert(self):
         """Catches invalid empty JSON and spreadsheet formula execution."""

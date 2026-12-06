@@ -5,7 +5,7 @@ from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse, HttpResponseBadRequest
 from .exports import write_export
 
-from teams.audit import ExplicitLogAdminMixin
+from teams.audit import ExplicitLogAdminMixin, actor_for_request
 from .models import LogEntry
 from .filters import ActivityFilters, filter_dates, filter_context
 
@@ -66,6 +66,13 @@ class ActionHistoryAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
             changelist = self.get_changelist_instance(request)
             response = HttpResponse(content_type='application/json' if format == 'json' else 'text/csv; charset=utf-8')
             response['Content-Disposition'] = f'attachment; filename="audit-history.{format}"'
-            write_export(changelist.queryset, response, format)
+            actor = actor_for_request(request)
+            count = write_export(changelist.queryset, response, format)
+            LogEntry.objects.create(
+                user_email=actor.user_email, team_name=actor.team_name, action='EXPORT',
+                object_repr='Audit history',
+                changes={'object_type': 'auditlog.logentry', 'format': format,
+                         'row_count': count, 'filters': dict(request.GET.lists())},
+            )
             return response
         return super().changelist_view(request, {**(extra_context or {}), **filter_context(request)})
