@@ -191,10 +191,10 @@ print(json.dumps([state.get_model('accounts', 'User').objects.count(),
         self.assertEqual(report, [7, 2])
 
 
-class AccessPreservationMigrationTests(SimpleTestCase):
+class TeamOnlyMigrationTests(SimpleTestCase):
     run_migration_scenario = StagingMigrationTests.run_migration_scenario
-    def test_production_rollout_preserves_legacy_staff_access_without_sharing_it(self):
-        """Catches skipped production conversion, lost overlaps, and grants leaking to teammates."""
+    def test_production_rollout_removes_legacy_access_without_creating_teams(self):
+        """Catches legacy grants remaining effective after team permissions are removed."""
         report = self.run_migration_scenario('''
 import json
 from django.core.management import call_command
@@ -220,109 +220,71 @@ team.groups.clear()
 print(json.dumps({u.email: [u.user_permissions.filter(pk=permission.pk).exists(), u.has_perm('teams.view_team')] for u in User.objects.all()}))
 ''', environment='production')
         self.assertEqual(report, {
-            'member@example.com': [False, False], 'unassigned@example.com': [False, True],
+            'member@example.com': [False, False], 'unassigned@example.com': [False, False],
             'inactive@example.com': [False, False], 'customer@example.com': [False, False],
             'peer@example.com': [False, False],
         })
 
-    def test_conflicting_team_grants_abort_without_partial_conversion(self):
-        """Catches shared-team privilege escalation and partially committed cutovers."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group, Permission
-from django.contrib.contenttypes.models import ContentType
-from teams.models import Team
-call_command('migrate', 'accounts', '0009', verbosity=0)
-call_command('migrate', 'teams', verbosity=0)
-User = get_user_model()
-team = Team.objects.create(name='Mixed legacy grants')
-ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
-p, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
-a = User.objects.create(email='a@example.com', first_name='A', last_name='User', is_staff=True, team=team)
-b = User.objects.create(email='b@example.com', first_name='B', last_name='User', is_staff=True, team=team, is_active=False)
-a.user_permissions.add(p)
-try:
-    call_command('migrate', verbosity=0)
-except RuntimeError as error:
-    print(json.dumps(['different legacy permission sets' in str(error), a.user_permissions.count(), team.groups.count(), User.objects.get(pk=b.pk).team_id == team.pk]))
-else:
-    print(json.dumps(['unexpected success']))
-''', environment='production')
-        self.assertEqual(report, [True, 1, 0, True])
-
-    def test_rollout_moves_unassigned_grants_into_revocable_team_and_keeps_snapshot(self):
-        """Catches losing personal grants, grouping unlike grants, and leaving hidden grants live."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
-from django.contrib.contenttypes.models import ContentType
-from accounts.models import LegacyAccessSnapshot
-from teams.models import Team
-call_command('migrate', 'accounts', '0009', verbosity=0)
-call_command('migrate', 'teams', verbosity=0)
-User = get_user_model()
-ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
-p, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
-for email, active in [('a@example.com', True), ('b@example.com', False)]:
-    u = User.objects.create(email=email, first_name='A', last_name='User', is_staff=True, is_active=active)
-    u.user_permissions.add(p)
-call_command('migrate', verbosity=0)
-a, b = [User.objects.get(email=email) for email in ('a@example.com', 'b@example.com')]
-before = [a.has_perm('teams.view_team'), b.has_perm('teams.view_team'), a.team_id == b.team_id, a.user_permissions.count(), LegacyAccessSnapshot.objects.get(user_id=a.pk).grants['personal_permission_ids'] == [p.pk]]
-Team.objects.filter(pk=a.team_id).update(is_active=False)
-print(json.dumps(before + [a.has_perm('teams.view_team')]))
-''', environment='production')
-        self.assertEqual(report, [True, False, True, 0, True, False])
-
-    def test_existing_team_gets_only_shared_missing_grants(self):
-        """Catches losing shared extras or moving leads during cutover."""
+    def test_legacy_grant_differences_do_not_block_or_reconfigure_teams(self):
+        """Catches conflict rejection, automatic grant sharing, and membership rewrites."""
         report = self.run_migration_scenario('''
 import json
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission, Group
 from django.contrib.contenttypes.models import ContentType
+from accounts.models import LegacyAccessSnapshot, TeamMembershipHistory
 from teams.models import Team
 call_command('migrate', 'accounts', '0009', verbosity=0)
 call_command('migrate', 'teams', verbosity=0)
 User = get_user_model()
-team = Team.objects.create(name='Existing support')
+team = Team.objects.create(name='Mixed grants')
+disabled = Team.objects.create(name='Disabled', is_active=False)
 ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
-p, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
-for email, lead in [('lead@example.com', True), ('member@example.com', False)]:
-    u = User.objects.create(email=email, first_name='A', last_name='User', is_staff=True, team=team, is_team_lead=lead)
-    u.user_permissions.add(p)
+view, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
+change, _ = Permission.objects.get_or_create(content_type=ct, codename='change_team', defaults={'name': 'Change team'})
+group = Group.objects.create(name='Team readers')
+group.permissions.add(view)
+team.groups.add(group)
+disabled.groups.add(group)
+users = []
+for email, assigned, active, lead, personal in [
+    ('lead@example.com', team, True, True, True),
+    ('peer@example.com', team, False, False, False),
+    ('disabled@example.com', disabled, True, False, True),
+    ('unassigned@example.com', None, True, False, True),
+    ('customer@example.com', None, True, False, True),
+]:
+    u = User.objects.create(email=email, first_name='A', last_name='User',
+        is_staff=email != 'customer@example.com', team=assigned, is_active=active, is_team_lead=lead)
+    if personal:
+        u.user_permissions.add(change)
+        u.groups.add(group)
+    users.append(u)
+history_count = TeamMembershipHistory.objects.count()
 call_command('migrate', verbosity=0)
-lead = User.objects.get(email='lead@example.com')
-print(json.dumps([lead.team_id == team.pk, lead.is_team_lead, lead.has_perm('teams.view_team'), User.objects.filter(user_permissions=p).count()]))
+rows = []
+for u in users:
+    original_team = u.team_id
+    u.refresh_from_db()
+    snapshot = LegacyAccessSnapshot.objects.filter(user_id=u.pk).first()
+    rows.append([u.team_id == original_team, u.is_team_lead,
+        u.has_perm('teams.view_team'), u.has_perm('teams.change_team'),
+        u.user_permissions.count(), u.groups.count(),
+        snapshot.grants['personal_permission_ids'] == [change.pk] if snapshot else None])
+print(json.dumps({'users': rows, 'teams': Team.objects.count(), 'groups': Group.objects.count(),
+    'team_grants': list(group.permissions.values_list('pk', flat=True)) == [view.pk],
+    'disabled': Team.objects.get(pk=disabled.pk).is_active,
+    'history_unchanged': TeamMembershipHistory.objects.count() == history_count}))
 ''', environment='production')
-        self.assertEqual(report, [True, True, True, 0])
-
-    def test_inactive_team_with_legacy_grants_blocks_cutover(self):
-        """Catches silently revoking personal grants or reactivating a disabled team."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
-from django.contrib.contenttypes.models import ContentType
-from teams.models import Team
-call_command('migrate', 'accounts', '0009', verbosity=0)
-call_command('migrate', 'teams', verbosity=0)
-team = Team.objects.create(name='Disabled', is_active=False)
-u = get_user_model().objects.create(email='a@example.com', first_name='A', last_name='User', is_staff=True, team=team)
-ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
-p, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
-u.user_permissions.add(p)
-try:
-    call_command('migrate', verbosity=0)
-except RuntimeError as error:
-    print(json.dumps(['inactive team' in str(error), Team.objects.get(pk=team.pk).is_active, u.user_permissions.count()]))
-else:
-    print(json.dumps(['unexpected success']))
-''', environment='production')
-        self.assertEqual(report, [True, False, 1])
+        self.assertEqual(report, {
+            'users': [
+                [True, True, True, False, 0, 0, True],
+                [True, False, False, False, 0, 0, False],
+                [True, False, False, False, 0, 0, True],
+                [True, False, False, False, 0, 0, True],
+                [True, False, False, False, 1, 1, None],
+            ],
+            'teams': 2, 'groups': 1, 'team_grants': True,
+            'disabled': False, 'history_unchanged': True,
+        })

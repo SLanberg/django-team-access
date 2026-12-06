@@ -139,27 +139,15 @@ cutover. Deploy the new code without serving requests, then run:
 .venv/bin/python manage.py migrate
 ```
 
-The migration checks permission-set conflicts inside its transaction and aborts
-if it cannot preserve grants exactly. Migration `0007` preserves old direct-group
-grants as personal grants;
-`0010` converts those grants to the team-only model. Already-applied migrations
-are not rewritten.
+Migration `0007` preserves old direct-group grants as personal grants. Migration
+`0010` snapshots and clears legacy direct staff assignments without reconciling
+access. Already-applied migrations are not rewritten.
 
-For every non-superuser staff account, including inactive accounts, `0010`
-compares the old grant set (active team grants plus personal grants) with the
-resulting team grant set. Existing team assignments and lead marks stay intact.
-When all members of an existing team have the same legacy grant set, a migration
-group supplies any missing permissions. Differing grant sets within one team,
-or legacy personal grants on an inactive team, abort cutover without partial
-changes. Resolve conflicts explicitly with the access owner before retrying;
-do not broaden the team's grants merely to make the check pass.
-
-Unassigned staff with grants receive migration teams grouped by identical grant
-sets. Unassigned staff without grants stay unassigned. Migration teams and groups
-use deterministic names derived from permission IDs. Name collisions abort the
-transaction. Every resulting non-superuser grant set is checked for exact equality
-before direct staff assignments are cleared. Newly assigned memberships receive
-team-history snapshots. Customers are unchanged.
+Existing teams, group permissions, memberships, and lead marks stay unchanged.
+Personal grant differences and inactive teams do not block migration. Unassigned
+staff remain unassigned. Customers are unchanged. Only active team group grants
+provide staff access after cutover; legacy personal grants are no longer effective.
+Review access changes in the dry run and handle any reconciliation separately.
 
 `accounts.LegacyAccessSnapshot` stores each staff account's original team, lead
 mark, direct groups, personal grants, and effective permission IDs. It is not
@@ -169,8 +157,8 @@ mechanism. Migration `0010` is irreversible. If cutover fails, retain the previo
 release; after a successful cutover, rollback requires the database backup and
 matching previous release, with subsequent writes reconciled before restoration.
 
-Verify representative staff workflows before reopening traffic. Exact permission
-preservation does not establish that every admin view honors those permissions;
+Verify representative staff workflows before reopening traffic. Migration
+completion does not establish that every admin view honors team permissions;
 existing superuser/lead restrictions on the Users screen remain a separate issue.
 Removing membership or deactivating a team now revokes all team-derived rights.
 
