@@ -7,7 +7,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import User
-from accounts.testing import create_account
+from tests.helpers import create_account
 from teams.models import Team
 from teams.permissions import has_active_team
 from teams.request_access import RequestAccessMiddleware

@@ -5,7 +5,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 
-from .testing import PASSWORD, create_account
+from tests.helpers import PASSWORD, create_account
 
 User = get_user_model()
 

@@ -6,9 +6,9 @@ from django.db import models
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
-from accounts.testing import PASSWORD, run_django, temporary_database
+from tests.helpers import PASSWORD, run_django, temporary_database
 from teams.models import Team
-from .models import LogEntry
+from auditlog.models import LogEntry
 
 
 class HistoricalSnapshotTests(TestCase):

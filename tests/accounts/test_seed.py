@@ -2,7 +2,7 @@
 import json
 from django.test import SimpleTestCase
 
-from .testing import run_django, temporary_database
+from tests.helpers import run_django, temporary_database
 
 
 class StagingMigrationTests(SimpleTestCase):

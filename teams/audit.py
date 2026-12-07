@@ -62,7 +62,7 @@ def membership_events(actor, user, previous_team_id, previous_lead, *, created=F
 
 
 class ExplicitLogAdminMixin:
-    """Superuser object history; specialized handlers take precedence over generic events."""
+    """Authorized object history; specialized handlers take precedence over generic events."""
     audit_handles_create = False
     audit_handles_update = False
 
@@ -72,11 +72,11 @@ class ExplicitLogAdminMixin:
         return super().changeform_view(request, object_id, form_url, extra_context)
 
     def log_addition(self, request, obj, message):
-        if request.user.is_superuser and not self.audit_handles_create:
+        if not self.audit_handles_create:
             record(actor_for_request(request), obj, 'CREATE')
 
     def log_change(self, request, obj, message):
-        if request.user.is_superuser and not self.audit_handles_update and message:
+        if not self.audit_handles_update and message:
             record(actor_for_request(request), obj, 'UPDATE', changes=message)
 
     def log_deletions(self, request, queryset):
@@ -86,16 +86,14 @@ class ExplicitLogAdminMixin:
 
     @transaction.atomic
     def delete_model(self, request, obj):
-        if request.user.is_superuser:
-            record(actor_for_request(request), obj, 'DELETE')
+        record(actor_for_request(request), obj, 'DELETE')
         return super().delete_model(request, obj)
 
     @transaction.atomic
     def delete_queryset(self, request, queryset):
-        if request.user.is_superuser:
-            actor = actor_for_request(request)
-            for obj in queryset:
-                record(actor, obj, 'DELETE')
+        actor = actor_for_request(request)
+        for obj in queryset:
+            record(actor, obj, 'DELETE')
         return super().delete_queryset(request, queryset)
 
     @transaction.atomic
@@ -104,9 +102,7 @@ class ExplicitLogAdminMixin:
         if request.method == 'GET' and response.status_code == 200:
             obj = response.context_data.get('original')
             # Browsing the audit trail must not generate another audit entry.
-            if obj and not isinstance(obj, LogEntry) and (request.user.is_superuser or (
-                obj._meta.concrete_model._meta.label_lower == 'accounts.user' and obj.is_staff
-            )):
+            if obj and not isinstance(obj, LogEntry):
                 # Rendering failures are failed reads, not VIEW events.
                 response.render()
                 record(actor_for_request(request), obj, 'VIEW')

@@ -4,8 +4,8 @@ from django.test import TestCase
 from django.urls import reverse
 
 from teams.models import Team
-from .models import User
-from .testing import create_account, PASSWORD
+from accounts.models import User
+from tests.helpers import create_account, PASSWORD
 
 
 class CustomerAdminTests(TestCase):

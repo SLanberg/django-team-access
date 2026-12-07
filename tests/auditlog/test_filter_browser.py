@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from playwright.sync_api import expect, sync_playwright
 
-from .models import LogEntry
+from auditlog.models import LogEntry
 
 
 class ActivityFilterBrowserTests(StaticLiveServerTestCase):

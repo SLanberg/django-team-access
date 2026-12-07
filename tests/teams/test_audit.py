@@ -10,9 +10,9 @@ from django.db import transaction
 from django.test import TestCase
 from django.urls import reverse
 
-from accounts.testing import PASSWORD, create_account
-from .models import Team
-from .services import set_membership
+from tests.helpers import PASSWORD, create_account
+from teams.models import Team
+from teams.services import set_membership
 
 
 class ActionHistoryTests(TestCase):
@@ -363,11 +363,15 @@ class ActionHistoryTests(TestCase):
                                          {'name': '', '_save': 'Save'}).status_code, 200)
         self.assertEqual(self.events(), [])
 
-    def test_lead_team_detail_reads_do_not_gain_superuser_object_logging(self):
-        """Catches accidentally extending generic superuser logging to other roles."""
+    def test_lead_team_detail_reads_record_one_view(self):
+        """Catches authorized team reads being omitted for non-superusers."""
         self.client.force_login(self.lead)
         self.assertEqual(self.client.get(reverse('admin:teams_team_change', args=[self.team.pk])).status_code, 200)
-        self.assertEqual(self.events(), [])
+        self.assertEqual(self.events(), ['VIEW'])
+        entry = LogEntry.objects.get()
+        self.assertEqual(entry.actor_id, self.lead.pk)
+        self.assertEqual(entry.object_type, 'teams.team')
+        self.assertEqual(entry.object_id, str(self.team.pk))
 
     def test_superuser_can_delete_another_user_with_one_durable_delete_entry(self):
         """Catches user-specific cascades dropping the new deletion event or its target ID."""

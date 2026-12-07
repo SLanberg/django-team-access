@@ -22,6 +22,32 @@
 
 ## Migration?
 
+### Team-only access dry run
+
+Before applying `accounts.0010_team_only_access`, run this read-only check on a
+database copy prepared through `accounts.0009` and `teams.0003`:
+
+```sh
+python manage.py check_team_cutover
+```
+
+Use `--database ALIAS` to select a configured database. The command prints JSON
+listing staff accounts whose personal or user-group permissions are absent from
+their active team's groups. It exits with status 1 when it finds gaps, or 0 when
+none remain. Inactive staff are included to protect their assigned grants upon
+reactivation; superusers retain their permission bypass and are excluded from
+loss reports. Customers are outside this staff cutover check.
+
+Review each gap and reconcile team grants or membership before rerunning. Adding
+a permission to a team gives it to all members, so do not automatically copy every
+reported grant. This standalone command is an example preflight check: it does not change data
+or run automatically during `migrate`. Review its report before proceeding.
+Its result covers the inspected database state only; pause permission and
+membership changes and rerun against the final database before cutover. Activate
+the team-only application behavior only after a successful check and cutover.
+After `0010` has run, the command refuses to check cleared legacy data; use a
+pre-cutover copy instead.
+
 Миграция должна выполняться непосредственно с той базы данных, которую мы планируем мигрировать.
 
 Чтобы качественно провести этот этап, необходимо:
@@ -53,3 +79,17 @@
 Основной принцип — KISS. Я предпочёл потратить доступное время на корректность разрешений, целостность данных, аудит и миграцию, а не на преждевременное усложнение проекта.
 
 Все перечисленные решения — осознанные компромиссы с учётом четырёхдневного срока и ограниченного объёма тестового задания.
+
+
+## Tests
+
+All tests and shared test helpers live in `tests/`, grouped by Django app.
+Run the full suite from the project root:
+
+```sh
+python manage.py test
+```
+
+Run one app's tests with `python manage.py test tests.accounts` (or
+`tests.auditlog` / `tests.teams`). Browser tests require the development
+dependencies and Playwright Chromium installed.

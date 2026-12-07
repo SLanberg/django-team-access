@@ -12,7 +12,7 @@ from django.core.management import call_command, CommandError
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import LogEntry
+from auditlog.models import LogEntry
 
 
 class ExportTests(TestCase):
@@ -162,7 +162,7 @@ class ExportTests(TestCase):
 
     def test_admin_export_includes_matches_beyond_current_page(self):
         """Catches downloads built from the paginated result list."""
-        from .admin import ActionHistoryAdmin
+        from auditlog.admin import ActionHistoryAdmin
         self.client.force_login(self.admin)
         url = reverse('admin:auditlog_logentry_changelist')
         with patch.object(ActionHistoryAdmin, 'list_per_page', 1):

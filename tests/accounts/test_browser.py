@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from playwright.sync_api import expect, sync_playwright
 
-from .testing import PASSWORD
+from tests.helpers import PASSWORD
 
 
 class AdminBrowserTests(StaticLiveServerTestCase):
@@ -32,7 +32,7 @@ class AdminBrowserTests(StaticLiveServerTestCase):
 
     def test_account_editor_has_no_direct_permission_controls(self):
         """Catches stale browser widgets offering a second grant mechanism."""
-        from .testing import create_account
+        from tests.helpers import create_account
 
         admin = create_account('permissions-admin@example.com', is_staff=True, is_superuser=True)
         member = create_account('browser-member@example.com', is_staff=True)
@@ -56,7 +56,7 @@ class AdminBrowserTests(StaticLiveServerTestCase):
         """Catches a hidden/unusable disclosure or history rendered outside the Team section."""
         from teams.models import Team
         from teams.services import set_membership
-        from .testing import create_account
+        from tests.helpers import create_account
 
         admin = create_account('history-admin@example.com', is_staff=True, is_superuser=True)
         sales = Team.objects.create(name='History Sales')
@@ -94,7 +94,7 @@ class AdminBrowserTests(StaticLiveServerTestCase):
         """Catches buttons rendered without working POST forms in the back office."""
         from django.contrib.auth.models import Group, Permission
         from teams.models import Team
-        from .testing import create_account
+        from tests.helpers import create_account
 
         team = Team.objects.create(name='Browser blockers')
         group = Group.objects.create(name='Browser blocking grants')

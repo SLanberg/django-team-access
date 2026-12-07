@@ -2,7 +2,7 @@
 import json
 from django.test import SimpleTestCase
 
-from .testing import PROJECT, run_django, temporary_database
+from tests.helpers import PROJECT, run_django, temporary_database
 
 SETTINGS_REPORT = '''
 import json

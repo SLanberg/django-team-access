@@ -11,8 +11,8 @@ from django.urls import reverse
 from auditlog.models import LogEntry
 from teams.models import Team
 from teams.services import set_membership
-from .models import TeamMembershipHistory
-from .testing import create_account
+from accounts.models import TeamMembershipHistory
+from tests.helpers import create_account
 
 
 class TeamHistoryTests(TestCase):

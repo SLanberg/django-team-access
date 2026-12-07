@@ -46,3 +46,13 @@ Use the `meaningful-testing` skill when writing or rewriting tests.
 - Do not copy production logic into expected values.
 - Explain which plausible incorrect behavior each test would catch.
 - If the requirement is unclear, surface that ambiguity instead of treating current behavior as correct.
+
+
+# Test organization
+
+- All new and existing project tests MUST live inside the repository-root `tests/` folder.
+- Place app-specific tests in `tests/<app>/test_<behavior>.py` (for example, `tests/accounts/test_login.py`).
+- Keep shared fixtures and test-only helpers inside `tests/`; use `tests/helpers.py` for shared setup utilities.
+- Do not create test files or test-only helpers alongside application code or elsewhere outside `tests/`.
+- When moving or renaming tests, update imports and test commands so Django can still discover them with `python manage.py test`.
+- Before completing changes that add or move tests, verify that every affected test file and test-only helper is under `tests/`.

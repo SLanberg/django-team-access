@@ -8,8 +8,8 @@ from django.urls import reverse
 
 from auditlog.models import LogEntry
 from teams.models import Team
-from .models import User
-from .testing import PASSWORD, create_account
+from accounts.models import User
+from tests.helpers import PASSWORD, create_account
 
 
 class BlockingHierarchyTests(TestCase):

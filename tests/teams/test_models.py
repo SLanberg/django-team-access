@@ -7,9 +7,9 @@ from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 from django.urls import reverse
 
-from accounts.testing import PASSWORD, create_account
-from .models import Team
-from .services import set_membership
+from tests.helpers import PASSWORD, create_account
+from teams.models import Team
+from teams.services import set_membership
 
 User = get_user_model()
 
@@ -392,7 +392,7 @@ class TeamDeactivationTests(TeamScenario):
         self.support.groups.add(self.group)
         self.sales.groups.add(self.group)
         self.assertTrue(self.member.has_perm('teams.view_team'))
-        from .audit import record
+        from teams.audit import record
         entry = record(self.lead, self.member, 'VIEW')
         Team.objects.filter(pk=self.support.pk).update(is_active=False)
         entry.refresh_from_db()

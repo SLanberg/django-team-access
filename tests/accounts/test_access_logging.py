@@ -9,7 +9,7 @@ from django.test import TestCase, override_settings
 from django.urls import path, reverse
 
 from config.access_logging import deny_access
-from .models import User
+from accounts.models import User
 
 
 def uncaught_denial(request, pk):

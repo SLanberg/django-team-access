@@ -5,7 +5,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from auditlog.models import LogEntry
-from .models import User
+from accounts.models import User
 from . import test_admin_boundaries
 
 
@@ -16,6 +16,41 @@ class CustomerOperationTests(TestCase):
 
     def url(self, operation, target=None):
         return reverse(f'admin:accounts_customer_{operation}', args=[(target or self.customer).pk])
+
+    def test_authorized_customer_read_records_view(self):
+        """Catches successful customer reads by ordinary staff escaping the audit trail."""
+        self.grant('view_customer')
+        self.assertEqual(self.client.get(self.url('change')).status_code, 200)
+        entry = LogEntry.objects.get()
+        self.assertEqual(entry.action, 'VIEW')
+        self.assertEqual(entry.actor_id, self.staff.pk)
+        self.assertEqual(entry.team_name, self.team.name)
+        self.assertEqual(entry.object_type, 'accounts.user')
+        self.assertEqual(entry.object_id, str(self.customer.pk))
+
+    def test_authorized_customer_creation_and_deletion_record_actor_and_target(self):
+        """Catches permitted non-superuser writes creating no durable audit history."""
+        self.grant('add_customer', 'delete_customer')
+        response = self.client.post(reverse('admin:accounts_customer_add'), {
+            'email': 'new-audited-client@example.com', 'first_name': 'New',
+            'last_name': 'Client', 'is_active': 'on', '_save': 'Save',
+        })
+        self.assertEqual(response.status_code, 302)
+        customer = User.objects.get(email='new-audited-client@example.com')
+        target_id = customer.pk
+        entry = LogEntry.objects.get()
+        self.assertEqual(entry.action, 'CREATE')
+        self.assertEqual(entry.object_id, str(target_id))
+        self.assertEqual(self.client.post(self.url('delete', customer), {'post': 'yes'}).status_code, 302)
+        self.assertFalse(User.objects.filter(pk=target_id).exists())
+        entries = list(LogEntry.objects.order_by('pk'))
+        self.assertEqual([entry.action for entry in entries], ['CREATE', 'DELETE'])
+        for entry in entries:
+            self.assertEqual(entry.actor_id, self.staff.pk)
+            self.assertEqual(entry.user_email, self.staff.email)
+            self.assertEqual(entry.team_name, self.team.name)
+            self.assertEqual(entry.object_type, 'accounts.user')
+            self.assertEqual(entry.object_id, str(target_id))
 
     def test_each_permission_authorizes_only_its_operation(self):
         """Catches general edit or sibling command permissions authorizing a command."""
@@ -96,7 +131,7 @@ class CustomerOperationTests(TestCase):
 
     def test_superusers_are_not_customer_targets_and_revoked_team_denies_operations(self):
         """Catches superuser target leakage and stale team authorization."""
-        from .testing import create_account
+        from tests.helpers import create_account
         root = create_account('root@example.com', is_staff=True, is_superuser=True)
         self.grant('block_customer', 'unblock_customer', 'export_customer')
         for operation in ('block', 'unblock', 'export'):
