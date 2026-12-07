@@ -9,6 +9,8 @@ All sample accounts use fictional data.
 
 ## Design: moving access to the team
 
+![Team permissions flow: Alice belongs to active Team Alpha; the custom backend reads its linked Django Groups to determine access. Superusers configure team groups; leads manage membership.](docs/images/team-permissions.svg)
+
 ### Keeping the shared account table
 
 The starting model puts customers and staff in one table. I kept that structure to follow the assignment and reuse Django authentication.
@@ -25,10 +27,13 @@ Separate tables would make that boundary clearer, but they would also need addit
 I put the team link on the staff account. This allows one team per person and permits an unassigned account.
 Customers cannot belong to teams. Each team has a unique name, a description, an active state, and permission groups.
 
-A superuser creates teams, links existing groups, and assigns the lead mark.
-A lead can then add unassigned staff to their own active team or remove ordinary members.
-The lead cannot edit account details, change team permissions, or take members from another team.
-I also prevent leads from changing their own membership or the membership of another lead or superuser.
+| Responsibility | Access rule |
+| --- | --- |
+| Superuser | A superuser creates teams, links existing groups, and assigns the lead mark. |
+| Lead | A lead can then add unassigned staff to their own active team or remove ordinary members. |
+| Lead restrictions | The lead cannot edit account details, change team permissions, or take members from another team. |
+| Protected memberships | I also prevent leads from changing their own membership or the membership of another lead or superuser. |
+
 These limits keep a membership decision from becoming a way to change administrative authority.
 
 ### Making membership determine access
@@ -121,9 +126,11 @@ Keep the backup until the rollout review is complete.
 
 ### Choosing which reads belong in history
 
-I deliberately record object changes, protected operations, exports, and successful object detail reads.
-I exclude list views, searches, filters, pagination, and history reads.
-Reads of audit records and failed requests also stay outside object history. Authorization failures go separately to stderr.
+| History scope | Recorded behavior |
+| --- | --- |
+| Included | I deliberately record object changes, protected operations, exports, and successful object detail reads. |
+| Excluded navigation | I exclude list views, searches, filters, pagination, and history reads. |
+| Other records | Reads of audit records and failed requests also stay outside object history. Authorization failures go separately to stderr. |
 
 I made this choice to limit repeated records from routine navigation and keep the history focused on individual object access.
 Opening a customer profile creates a read record. Moving through customer list pages does not.
@@ -163,27 +170,31 @@ The Docker setup supports local review. Public hosting and HTTPS configuration n
 
 ## Assumptions
 
-- A staff account can remain unassigned and have no team permissions.
-- A team can have more than one lead.
-- Leads can add existing unassigned staff. Superusers create staff accounts.
-- Only superusers can transfer staff directly between teams.
-- Leads cannot remove themselves or another lead.
-- Team activation restores the retained group permissions.
-- Unknown historical teams must remain unknown.
-- Object detail reads meet the selected read audit scope.
-- Export dates use UTC. Both boundary dates are included.
-- Export commands run under operator control with database access.
+| Area | Assumption |
+| --- | --- |
+| Membership | A staff account can remain unassigned and have no team permissions. |
+| Leadership | A team can have more than one lead. |
+| Staff accounts | Leads can add existing unassigned staff. Superusers create staff accounts. |
+| Transfers | Only superusers can transfer staff directly between teams. |
+| Lead removal | Leads cannot remove themselves or another lead. |
+| Team activation | Team activation restores the retained group permissions. |
+| Historical teams | Unknown historical teams must remain unknown. |
+| Read audit scope | Object detail reads meet the selected read audit scope. |
+| Export dates | Export dates use UTC. Both boundary dates are included. |
+| Export access | Export commands run under operator control with database access. |
 
 ## Questions for the product owner
 
-1. Does the selected audit scope meet the requirement for read logging?
-2. Is there a reliable source of historical team membership and actor email?
-3. Where is the source database, and which migration state does it use?
-4. Who approves permission increases when legacy grants differ within a team?
-5. Can leads remove other leads?
-6. Should team activation restore access without another approval?
-7. Who can read or export staff activity, and how long must records remain?
-8. What response time and concurrent traffic must the customer pages support?
+| # | Question |
+| --- | --- |
+| 1 | Does the selected audit scope meet the requirement for read logging? |
+| 2 | Is there a reliable source of historical team membership and actor email? |
+| 3 | Where is the source database, and which migration state does it use? |
+| 4 | Who approves permission increases when legacy grants differ within a team? |
+| 5 | Can leads remove other leads? |
+| 6 | Should team activation restore access without another approval? |
+| 7 | Who can read or export staff activity, and how long must records remain? |
+| 8 | What response time and concurrent traffic must the customer pages support? |
 
 ## Run the project
 

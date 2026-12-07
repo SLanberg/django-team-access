@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="570" viewBox="0 0 1000 570" role="img" aria-labelledby="title desc">
+<title id="title">How team permissions reach Alice</title>
+<desc id="desc">Superusers configure the groups linked to a team. Leads manage membership. The custom permission backend reads the groups of Alice's active team to determine her permissions. Direct user grants do not grant access.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#526482"/></marker></defs>
+<rect width="1000" height="570" rx="24" fill="#f3f6fc"/>
+<g font-family="Arial, sans-serif" fill="#14243e">
+<text x="42" y="56" font-size="30" font-weight="700">How team permissions reach Alice</text>
+<text x="42" y="88" font-size="17" fill="#526482">Access comes from the groups linked to her active team.</text>
+<rect x="42" y="119" width="442" height="72" rx="14" fill="#e6ddfa"/>
+<text x="62" y="148" font-size="19" font-weight="700">Superusers configure access</text>
+<text x="62" y="174" font-size="16">Create teams · link groups · assign leads</text>
+<rect x="502" y="119" width="456" height="72" rx="14" fill="#dceafc"/>
+<text x="522" y="148" font-size="19" font-weight="700">Leads manage membership</text>
+<text x="522" y="174" font-size="16">Add unassigned staff · remove ordinary members</text>
+<g stroke="#526482" stroke-width="2.5" marker-end="url(#arrow)"><path d="M216 279H269"/><path d="M481 279H534"/><path d="M746 279H799"/></g>
+<rect x="42" y="225" width="174" height="108" rx="16" fill="#fff" stroke="#b6c6df"/>
+<text x="129" y="268" text-anchor="middle" font-size="24" font-weight="700">Alice</text>
+<text x="129" y="299" text-anchor="middle" font-size="16">Staff member</text>
+<rect x="269" y="225" width="212" height="108" rx="16" fill="#dceafc" stroke="#7ba6de"/>
+<text x="375" y="268" text-anchor="middle" font-size="23" font-weight="700">Team Alpha</text>
+<text x="375" y="299" text-anchor="middle" font-size="16">Active team</text>
+<rect x="534" y="225" width="212" height="108" rx="16" fill="#e6ddfa" stroke="#af95d8"/>
+<text x="640" y="259" text-anchor="middle" font-size="21" font-weight="700">Django Groups</text>
+<text x="640" y="290" text-anchor="middle" font-size="16">View Reports</text>
+<text x="640" y="314" text-anchor="middle" font-size="16">Edit Reports</text>
+<rect x="799" y="225" width="159" height="108" rx="16" fill="#ddf3e8" stroke="#82b69e"/>
+<text x="878" y="262" text-anchor="middle" font-size="21" font-weight="700">Alice can</text>
+<text x="878" y="290" text-anchor="middle" font-size="16">view + edit</text>
+<text x="878" y="314" text-anchor="middle" font-size="16">reports</text>
+<rect x="42" y="361" width="916" height="64" rx="14" fill="#14243e"/>
+<text x="500" y="388" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">Custom permission backend</text>
+<text x="500" y="412" text-anchor="middle" font-size="16" fill="#e2eafa">Reads team groups when checking access; groups are not copied to Alice.</text>
+<text x="42" y="464" font-size="17">Inactive team → team permissions removed; membership and group links retained.</text>
+<text x="42" y="497" font-size="17">Direct user permissions and direct user group assignments do not grant access.</text>
+<text x="42" y="530" font-size="17">Active superusers keep full access. Blocked accounts cannot sign in.</text>
+</g></svg>
