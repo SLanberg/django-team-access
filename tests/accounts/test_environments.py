@@ -2,13 +2,14 @@
 import json
 from django.test import SimpleTestCase
 
-from tests.helpers import PROJECT, run_django, temporary_database
+from tests.helpers import run_django, temporary_database
 
 SETTINGS_REPORT = '''
 import json
 from django.conf import settings
 print(json.dumps({
     'database': str(settings.DATABASES['default']['NAME']),
+    'engine': settings.DATABASES['default']['ENGINE'],
     'debug': settings.DEBUG,
     'hosts': settings.ALLOWED_HOSTS,
     'secret': settings.SECRET_KEY,
@@ -22,7 +23,8 @@ class EnvironmentStartupTests(SimpleTestCase):
         result = run_django(SETTINGS_REPORT, environment=None)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertEqual(report['database'], str(PROJECT / 'db.staging.sqlite3'))
+        self.assertEqual(report['database'], 'slanberg_staging')
+        self.assertEqual(report['engine'], 'django.db.backends.postgresql')
         self.assertTrue(report['debug'])
         self.assertEqual(report['hosts'], ['localhost', '127.0.0.1'])
         self.assertTrue(report['secret'])
@@ -35,9 +37,32 @@ class EnvironmentStartupTests(SimpleTestCase):
         })
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {
-            'database': str(PROJECT / 'db.production.sqlite3'), 'debug': False,
+            'database': 'slanberg_production', 'debug': False,
+            'engine': 'django.db.backends.postgresql',
             'hosts': ['example.com', 'www.example.com'], 'secret': 'explicit-test-only-secret',
         })
+
+    def test_postgresql_connection_uses_deployment_values(self):
+        """Catches ignoring database credentials or connecting to the default host."""
+        result = run_django("""
+import json
+from django.conf import settings
+print(json.dumps({key: settings.DATABASES['default'][key]
+                  for key in ('NAME', 'USER', 'PASSWORD', 'HOST', 'PORT')}))
+""", variables={'POSTGRES_DB': 'custom_db', 'POSTGRES_USER': 'operator',
+                'POSTGRES_PASSWORD': 'test-only', 'POSTGRES_HOST': 'database.internal',
+                'POSTGRES_PORT': '5433'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            'NAME': 'custom_db', 'USER': 'operator', 'PASSWORD': 'test-only',
+            'HOST': 'database.internal', 'PORT': '5433',
+        })
+
+    def test_unknown_database_engine_fails_at_startup(self):
+        """Catches a typo silently falling back to a different database."""
+        result = run_django(SETTINGS_REPORT, variables={'DJANGO_DB_ENGINE': 'postgre'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('DJANGO_DB_ENGINE', result.stderr)
 
     def test_production_without_a_secret_fails_at_startup(self):
         """Catches silently using a development secret in production."""

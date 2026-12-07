@@ -15,6 +15,7 @@ from io import StringIO
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
+from tests.helpers import database_rows
 from django.db.migrations.loader import MigrationLoader
 call_command('migrate', 'accounts', '0009', verbosity=0)
 call_command('migrate', 'teams', '0003', verbosity=0)
@@ -54,14 +55,14 @@ for email, assigned, active, superuser in [
     users.append(user)
 customer = User.objects.create(email='customer@example.com', first_name='A', last_name='User', is_staff=False)
 customer.user_permissions.add(change)
-before = list(connection.connection.iterdump())
+before = database_rows()
 output = StringIO()
 try:
     call_command('check_team_cutover', stdout=output)
     status = 0
 except CommandError as error:
     status = error.returncode
-unchanged = before == list(connection.connection.iterdump())
+unchanged = before == database_rows()
 report = json.loads(output.getvalue())
 # Even the exact fingerprint must never authorize permission losses.
 os.environ['TEAM_CUTOVER_APPROVAL'] = report['approval_fingerprint']
@@ -69,7 +70,7 @@ try:
     call_command('migrate', verbosity=0)
     losses_not_approvable = False
 except RuntimeError as error:
-    losses_not_approvable = 'legacy permissions would be lost' in str(error) and before == list(connection.connection.iterdump())
+    losses_not_approvable = 'legacy permissions would be lost' in str(error) and before == database_rows()
 team.groups.add(editors)
 for user in users:
     if not user.is_superuser:
@@ -81,12 +82,12 @@ try:
 except CommandError:
     pass
 review = json.loads(success.getvalue())
-before_approval = list(connection.connection.iterdump())
+before_approval = database_rows()
 try:
     call_command('migrate', verbosity=0)
     unapproved_blocked = False
 except RuntimeError as error:
-    unapproved_blocked = 'permission increases' in str(error) and before_approval == list(connection.connection.iterdump())
+    unapproved_blocked = 'permission increases' in str(error) and before_approval == database_rows()
 os.environ['TEAM_CUTOVER_APPROVAL'] = 'incorrect-fingerprint'
 try:
     call_command('check_team_cutover', stdout=StringIO())
@@ -97,12 +98,12 @@ os.environ['TEAM_CUTOVER_APPROVAL'] = review['approval_fingerprint']
 call_command('check_team_cutover', stdout=StringIO())
 # A successful manual check must not authorize later, changed database state.
 team.groups.remove(editors)
-before_cutover = list(connection.connection.iterdump())
+before_cutover = database_rows()
 try:
     call_command('migrate', verbosity=0)
     blocked_after_change = False
 except RuntimeError:
-    blocked_after_change = before_cutover == list(connection.connection.iterdump())
+    blocked_after_change = before_cutover == database_rows()
 team.groups.add(editors)
 # Membership changes invalidate approval even when gains stay the same.
 users[0].is_team_lead = True
@@ -178,6 +179,7 @@ from io import StringIO
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
+from tests.helpers import database_rows
 from django.db.migrations.loader import MigrationLoader
 call_command('migrate', 'accounts', '0009', verbosity=0)
 call_command('migrate', 'teams', '0003', verbosity=0)
@@ -205,7 +207,7 @@ for email, staff, active, superuser, assigned in [
 ]:
     User.objects.create(email=email, first_name='A', last_name='User',
         is_staff=staff, is_active=active, is_superuser=superuser, team=assigned)
-before = list(connection.connection.iterdump())
+before = database_rows()
 output = StringIO()
 try:
     call_command('check_team_cutover', stdout=output)
@@ -218,7 +220,7 @@ try:
 except RuntimeError as error:
     blocked = 'permission increases' in str(error)
 print(json.dumps({'report': json.loads(output.getvalue()), 'status': status,
-    'blocked': blocked, 'unchanged': before == list(connection.connection.iterdump())}))
+    'blocked': blocked, 'unchanged': before == database_rows()}))
 '''
         with temporary_database() as database:
             result = run_django(code, environment='production',

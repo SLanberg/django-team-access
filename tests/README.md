@@ -23,7 +23,9 @@ explains which plausible regression it catches.
 | Audit writes, reads, failures, and durable deletion history | `teams/test_audit_*.py` |
 | Historical audit snapshots and legacy import | `auditlog/test_models.py` |
 | Audit exports, filtering, and download safety | `auditlog/test_exports.py` |
-| Staging seed data and preservation of edits | `accounts/test_seed.py` |
+| Automated staging setup, exact demo totals, production refusal, and reruns | `accounts/test_staging_setup.py` |
+| Historical staging seed data and preservation of edits | `accounts/test_seed.py` |
+| SQLite to PostgreSQL data transfer | `accounts/test_database_transfer.py` |
 | Historical account migrations | `accounts/test_identity_migrations.py` |
 | Team access migration and preflight | `accounts/test_team_access_migration.py`, `accounts/test_cutover_check.py` |
 | Environment settings and startup | `accounts/test_environments.py` |
@@ -39,6 +41,9 @@ Run these commands from the repository root with the development dependencies in
 
 ```sh
 export APP_ENV=production DJANGO_SECRET_KEY=test-only-secret
+# Use an isolated PostgreSQL server and a test-only role with CREATEDB.
+export POSTGRES_HOST=localhost POSTGRES_PORT=5432
+export POSTGRES_USER=slanberg_tests POSTGRES_PASSWORD='<test role password>'
 python manage.py test tests.accounts.test_login --verbosity 2
 python manage.py test tests.teams
 python manage.py test --exclude-tag=browser
@@ -49,6 +54,12 @@ python manage.py test
 Use production settings for the disposable test database so initialization does not
 introduce staging seed grants that require cutover approval. Dedicated staging migration
 scenarios explicitly approve their seed fixtures using a test-only helper.
+
+Historical migration and preflight scenarios create separate, randomly named
+PostgreSQL databases when the suite uses PostgreSQL. They drop those databases
+when each scenario ends. They use SQLite only when the suite explicitly selects
+`DJANGO_DB_ENGINE=sqlite`. The SQLite-to-PostgreSQL transfer scenario requires
+PostgreSQL and is skipped in SQLite-only runs.
 
 The full command still includes browser tests. The `browser` tag separates tests
 that need Playwright Chromium and permission to start a local HTTP server; it does

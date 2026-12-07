@@ -95,15 +95,16 @@ for email, assigned, active, lead, personal in [
     users.append(u)
 history_count = TeamMembershipHistory.objects.count()
 from django.db import connection
+from tests.helpers import database_rows
 from django.db.migrations.recorder import MigrationRecorder
-before = list(connection.connection.iterdump())
+before = database_rows()
 try:
     call_command('migrate', verbosity=0)
 except RuntimeError as error:
     message = str(error)
 else:
     raise AssertionError('Unsafe cutover was accepted')
-unchanged = before == list(connection.connection.iterdump())
+unchanged = before == database_rows()
 print(json.dumps({
     'unchanged': unchanged,
     'applied': ('accounts', '0010_team_only_access') in MigrationRecorder(connection).applied_migrations(),

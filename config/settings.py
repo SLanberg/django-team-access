@@ -92,12 +92,25 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-DATABASES = {
-    'default': {
+# SQLite is an explicit legacy export/test option; normal runtime uses PostgreSQL.
+DATABASE_ENGINE = os.environ.get('DJANGO_DB_ENGINE', 'postgresql')
+if DATABASE_ENGINE == 'sqlite':
+    DATABASES = {'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': Path(os.environ.get('DJANGO_DATA_DIR', BASE_DIR)) / f'db.{APP_ENV}.sqlite3',
-    }
-}
+    }}
+elif DATABASE_ENGINE == 'postgresql':
+    DATABASES = {'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ.get('POSTGRES_DB', f'slanberg_{APP_ENV}'),
+        'USER': os.environ.get('POSTGRES_USER', 'slanberg'),
+        'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+        'HOST': os.environ.get('POSTGRES_HOST', 'localhost'),
+        'PORT': os.environ.get('POSTGRES_PORT', '5432'),
+    }}
+else:
+    raise ImproperlyConfigured('DJANGO_DB_ENGINE must be postgresql or sqlite.')
+
 
 
 # Password validation

@@ -173,3 +173,9 @@ class StaffMembership(User):
             ('block_staffmembership', 'Can block staff account'),
             ('unblock_staffmembership', 'Can unblock staff account'),
         ]
+
+
+class StagingDemoSetup(models.Model):
+    """Receipt for one-time demo initialization; reruns must preserve later edits."""
+    key = models.CharField(max_length=32, primary_key=True)
+    completed_at = models.DateTimeField(default=timezone.now, editable=False)

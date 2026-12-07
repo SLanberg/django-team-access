@@ -3,7 +3,7 @@
 Every staff permission change originally needed a superuser. Groups already described the work, but superusers still assigned those groups to individual people.
 The assignment asks team leads to take over membership decisions. I kept superusers responsible for the permissions that membership provides.
 
-I built this slice with Django 5.2, SQLite, and the Django admin interface.
+I built this slice with Django 5.2, PostgreSQL, and the Django admin interface.
 The four-day limit shaped the scope: team access, action history, and a way to check the switch from existing grants.
 All sample accounts use fictional data.
 
@@ -170,9 +170,8 @@ That approach would avoid a separate read record for every customer displayed in
 
 ### Keeping local setup small without claiming production scale
 
-SQLite lets a reviewer run the project without a separate database service.
-It does not demonstrate operation with tens of millions of customers or concurrent production traffic.
-I would evaluate PostgreSQL for that environment.
+PostgreSQL runs as a separate Docker service for each environment.
+This setup does not demonstrate operation with tens of millions of customers or concurrent production traffic.
 
 The customer list is a busy page, so I replaced full counts and large offsets with bounded cursor navigation by email.
 Team data is loaded with staff records where needed. Permission checks use team groups and request caching.
@@ -229,22 +228,48 @@ The Docker setup supports local review. Public hosting and HTTPS configuration n
 ### Start with the macOS launcher
 
 Install Docker Engine and Docker Compose v2.
-Double-click `start_server.command`, or run:
+For a complete local staging demo, run:
 
 ```sh
-./start_server.command
+./start_server.command --staging
 ```
 
-The launcher uses an available Docker engine.
-It can start Colima or Docker Desktop when installed.
-It creates missing secrets, builds the image, and starts both environments.
-It does not check or apply database migrations during launch.
-Before the first launch, initialize the databases using the manual setup below.
-Follow the rollout plan before applying migrations to an existing database.
+The launcher starts an available Docker engine, creates missing secrets, builds
+the image, and initializes an empty staging database with **7 staff accounts,
+including 1 superuser, and 5,000 customers**. It then starts staging at
+http://localhost:4343/admin/.
 
-The launcher preserves existing configuration and data.
-It does not import local SQLite files into Docker volumes.
-Containers continue to run after the launcher closes.
+| Account | Password | Role |
+| --- | --- | --- |
+| `admin@example.com` | `admin` | Superuser |
+| `tyler.durden@fightclub.example` | `staging-demo` | Tech Support lead |
+| `robert.paulson@fightclub.example` | `staging-demo` | Tech Support staff |
+| `angel.face@fightclub.example` | `staging-demo` | Tech Support staff |
+| `narrator@fightclub.example` | `staging-demo` | Operations Team lead |
+| `richard.chesler@fightclub.example` | `staging-demo` | Operations Team staff |
+| `lou@fightclub.example` | `staging-demo` | Operations Team staff |
+
+Customers use `customer00001@staging.example` through
+`customer05000@staging.example`. They have names and unusable passwords.
+Staff permissions come from the two teams' groups. Use demo credentials only
+in local staging.
+
+The one-time setup records completion. Relaunching does not reset passwords,
+roles, team permissions, account edits, or deletions. An existing populated
+staging database is preserved rather than replaced with the demo.
+An existing database with pending migrations stops setup and requires the
+manual rollout procedure. Setup refuses production.
+
+For an empty database only, setup applies schema without the historical staging
+samples, then creates the current roster. There are no legacy grants to approve
+on that empty database. Historical migrations remain unchanged for existing
+rollouts. Running ordinary staging migrations directly is the legacy seed path;
+use `setup_staging` for the seven-staff demo.
+
+Double-clicking `start_server.command`, or running it without arguments, starts
+both environments and also prepares fresh staging. Initialize production manually
+before using that mode. The launcher preserves configuration and existing data.
+It does not import local SQLite files. Containers keep running after it closes.
 
 ### Start Docker manually
 
@@ -262,19 +287,14 @@ Containers continue to run after the launcher closes.
 
 3. Set `DJANGO_SECRET_KEY` in `.env` to the generated value.
 4. Generate a second value. Set `STAGING_SECRET_KEY` to that value.
-5. Initialize fresh databases and start the services:
+5. Generate separate values for `POSTGRES_PASSWORD`, `STAGING_POSTGRES_PASSWORD`,
+   `POSTGRES_ADMIN_PASSWORD`, and `STAGING_POSTGRES_ADMIN_PASSWORD` in `.env`.
+6. Initialize fresh databases and start the services:
 
    ```sh
    docker compose build
    docker compose run --rm production python manage.py migrate
-   docker compose run --rm staging python manage.py migrate accounts 0009
-   docker compose run --rm staging python manage.py migrate teams 0003
-   docker compose run --rm staging python manage.py check_team_cutover
-   # Review permission_increases, then copy approval_fingerprint from the report.
-   export TEAM_CUTOVER_APPROVAL='<reviewed approval_fingerprint>'
-   docker compose run --rm -e TEAM_CUTOVER_APPROVAL staging python manage.py check_team_cutover
-   docker compose run --rm -e TEAM_CUTOVER_APPROVAL staging python manage.py migrate
-   unset TEAM_CUTOVER_APPROVAL
+   docker compose run --rm staging python manage.py setup_staging
    docker compose run --rm production python manage.py createsuperuser
    docker compose up -d --remove-orphans
    ```
@@ -282,14 +302,25 @@ Containers continue to run after the launcher closes.
 | Service | Admin URL | Debug mode | Fresh database accounts |
 | --- | --- | --- | --- |
 | Production | http://localhost:4242/admin/ | Off | No sample accounts |
-| Staging | http://localhost:4343/admin/ | On | Eight sample accounts |
+| Staging | http://localhost:4343/admin/ | On | 7 staff and 5,000 customers |
 
-Staging includes `admin@example.com` with password `admin`.
-The other seven sample accounts have unusable passwords.
-The staging admin migration preserves an existing matching account and later password changes.
-Use these credentials only in the local staging environment.
+The staging credentials and roster are listed above. Setup preserves later edits.
 
 Each service has its own database volume, secret, and browser cookies.
+Django connects as `slanberg`, a database owner without PostgreSQL superuser,
+role creation, database creation, replication, or row-security bypass privileges.
+The separate `postgres` administrator uses the environment's admin password.
+The database initialization script creates this separation only for fresh volumes.
+Existing volumes require an explicit role/database upgrade or a verified export
+and import into a fresh volume; rebuilding an image does not change stored roles,
+database names, or passwords.
+
+The Compose project name is explicitly `slanberg`, so generated resource names
+also use the app name. Volumes from an older Compose project remain under that
+project's name and are not automatically attached to this one. Locate them with
+`docker volume ls` and export with the matching previous configuration.
+Keep old volumes until the new database is validated.
+Do not delete volumes to resolve credential or naming mismatches.
 `PRODUCTION_PORT` and `STAGING_PORT` select the local ports.
 Compose sets `APP_ENV` for each service.
 Old `.env` values for `APP_ENV` and `PORT` do not select a service.
@@ -310,15 +341,16 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 python -m playwright install chromium
-python manage.py migrate
+export POSTGRES_DB=slanberg_staging POSTGRES_USER=slanberg
+export POSTGRES_PASSWORD='<your database password>' POSTGRES_HOST=localhost
+# Start a local PostgreSQL server and create this database first.
+python manage.py setup_staging
 python manage.py runserver
 ```
 
 Local commands use staging unless `APP_ENV` selects production.
-Fresh staging seeds introduce team grants and therefore also require cutover review.
-Prepare through `accounts.0009` and `teams.0003`, run the check, and approve intended
-increases using the procedure above before applying the remaining migrations.
-The launcher stops if that approval is missing; it never approves increases automatically.
+Use `setup_staging` for a fresh demo. Existing databases with pending migrations
+must follow the rollout plan; setup never approves existing permission changes.
 Production requires `DJANGO_SECRET_KEY` and suitable `DJANGO_ALLOWED_HOSTS` values.
 
 ## Run the tests
@@ -328,6 +360,10 @@ See [the test guide](tests/README.md) for a behavior map and maintenance convent
 Install the development dependencies and Playwright Chromium as shown above.
 Use production settings for the disposable test database to avoid staging seed grants.
 Dedicated staging migration tests explicitly approve their seeded fixture access.
+Migration scenarios use disposable databases on the selected backend, so PostgreSQL
+runs also exercise historical migrations and cutover checks on PostgreSQL.
+The transfer scenario explicitly exports SQLite and imports PostgreSQL, checking
+account IDs, passwords, team grants, blocked state, history, and sequence resets.
 Run the full suite:
 
 ```sh
@@ -370,27 +406,47 @@ An email change can require separate exports for each historical email.
 
 ## Database operations
 
-### Import an existing database
+### Transfer an existing SQLite database
 
-Stop writers and make a consistent source backup first.
-Use the SQLite backup API or a database file closed by all writers.
-Do not copy a live SQLite file with pending WAL data.
+The new PostgreSQL volumes start empty. Existing SQLite files and legacy Docker
+volumes are retained, but the launcher does not transfer their contents.
+Keep the previous application version and a consistent SQLite backup for rollback.
+Stop all source writers throughout export, validation, and cutover.
+First finish the team permission rollout on the source using the previous version.
+The source must have all current migrations applied before this procedure.
 
-The following command replaces the production volume's database:
-
-```sh
-docker compose stop production
-docker compose run --rm --no-deps -T production sh -c 'cat > /data/db.production.sqlite3' < /path/to/backup.sqlite3
-```
-
-Select the service that matches the source environment.
-Do not automatically copy production data into staging.
-Follow the rollout plan before applying pending migrations.
-For a database at the required preflight state, run:
+For a local production SQLite file, export all application rows, including rows
+hidden by default managers. Django uses natural keys for content types and permissions:
 
 ```sh
-docker compose run --rm production python manage.py check_team_cutover
+APP_ENV=production DJANGO_SECRET_KEY='<secret>' DJANGO_DB_ENGINE=sqlite \
+  python manage.py dumpdata --all --natural-foreign --exclude contenttypes \
+  --exclude auth.permission --indent 2 --output /tmp/production-data.json
 ```
+
+`DJANGO_DATA_DIR` can select a directory containing `db.production.sqlite3`.
+For a legacy Docker volume, export with the previous image while that volume is mounted.
+Do not export a staging source into production.
+
+Initialize an empty production destination, then load the export:
+
+```sh
+docker compose build
+docker compose run --rm production python manage.py migrate
+docker compose run --rm -T production python manage.py loaddata --format=json - < /tmp/production-data.json
+```
+
+For staging, first complete the documented staging migration approval on the empty
+destination. Staging migrations create sample records; remove those records from
+this new, disposable destination before import so they cannot collide with source IDs.
+Do not clear an existing destination that contains data you need.
+
+Validate record counts, staff memberships, permission sets, audit history, and
+representative logins against the source before starting the application.
+`loaddata` resets PostgreSQL sequences for loaded models. Retain the source backup
+until validation is complete. If validation fails, keep writers stopped and return
+to the previous application and SQLite database. Changes written after cutover
+need reconciliation before any rollback.
 
 ### Logs and checks
 
@@ -404,32 +460,33 @@ Apply approved migrations before starting the new service version.
 
 ### Backup and restore
 
-Stop all writers before this backup procedure:
+Use PostgreSQL's native backup tools:
+
+```sh
+docker compose exec -T production_db pg_dump -U slanberg -d slanberg_production -Fc > production.dump
+```
+
+To restore into an empty database with the matching application version, stop the
+application and keep other writers stopped:
 
 ```sh
 docker compose stop production
-docker compose run --rm production python -c 'import os, sqlite3; from pathlib import Path; p = Path("/data") / ("db." + os.environ["APP_ENV"] + ".sqlite3"); sqlite3.connect(p).backup(sqlite3.connect("/data/backup.sqlite3"))'
-docker compose run --rm -T production cat /data/backup.sqlite3 > backup.sqlite3
+docker compose exec -T production_db pg_restore -U slanberg -d slanberg_production --exit-on-error < production.dump
+# Validate the restored data before restarting.
+docker compose up -d production
 ```
 
-Check the backup before restarting production:
-
-```sh
-docker compose up -d --remove-orphans
-```
-
-To restore, use the import procedure with the verified backup.
-Use the application version that matches the restored database.
-
-Production uses the `app_data` volume. Staging uses `staging_data`.
-Both volumes remain after `docker compose down`.
-`docker compose down -v` deletes both volumes and their databases.
-Keep separate backup copies and retain the same Compose project name to reuse existing volumes.
-
-The launcher replaces the old single `app` container during an upgrade.
-It retains the original production volume.
-The new staging service uses a separate volume.
-Old staging data in the production volume is not imported automatically.
+Use `staging_db` and `slanberg_staging` for staging operations.
+Production uses `production_postgres`; staging uses `staging_postgres`.
+Legacy `app_data` and `staging_data` SQLite volumes remain available for recovery.
+`docker compose down` preserves volumes; `docker compose down -v` deletes them.
+Keep independent backup copies and the same Compose project name.
+Local commands read PostgreSQL connection values from environment variables, not `.env`.
+Docker Compose reads `.env` automatically. The database role used for tests must
+have permission to create test databases. Use a separate test-only role with
+`CREATEDB` on an isolated local PostgreSQL instance; the runtime `slanberg` role
+deliberately lacks that privilege. Do not grant it database-creation privileges
+on production to run tests.
 
 ## Documentation terms
 
