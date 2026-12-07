@@ -96,6 +96,7 @@ class ExportTests(TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]['user_email'], 'old@example.com')
             entry = LogEntry.objects.filter(action='EXPORT').latest('pk')
+            self.assertEqual(entry.actor_id, self.admin.pk)
             self.assertEqual(entry.user_email, self.admin.email)
             self.assertEqual(entry.team_name, self.admin.team.name if self.admin.team_id else None)
             self.assertEqual(entry.object_type, 'auditlog.logentry')
@@ -106,6 +107,19 @@ class ExportTests(TestCase):
             self.assertEqual(entry.changes['filters'], {key: [value] for key, value in filters.items()})
         self.assertEqual(LogEntry.objects.filter(action='EXPORT').count(), 2)
         self.assertEqual(LogEntry.objects.count(), 6)
+
+    def test_exports_include_stable_actor_id_in_json_and_csv(self):
+        """Catches exports omitting the ID or substituting the target's ID."""
+        self.client.force_login(self.admin)
+        url = reverse('admin:auditlog_logentry_changelist')
+        self.assertEqual(self.client.get(url, {'export': 'json'}).status_code, 200)
+        for format in ('json', 'csv'):
+            response = self.client.get(url, {'action': 'EXPORT', 'export': format})
+            self.assertEqual(response.status_code, 200)
+            rows = (json.loads(response.content) if format == 'json' else
+                    list(csv.DictReader(io.StringIO(response.content.decode()))))
+            self.assertTrue(rows)
+            self.assertEqual({str(row['actor_id']) for row in rows}, {str(self.admin.pk)})
 
     def test_admin_export_rejects_staff_anonymous_and_invalid_parameters(self):
         """Catches direct download URLs bypassing superuser access or date validation."""

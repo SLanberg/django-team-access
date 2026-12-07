@@ -42,7 +42,7 @@ class HistoricalSnapshotTests(TestCase):
     def test_log_schema_uses_required_value_fields_and_no_relationships(self):
         """Catches reintroducing actor/target foreign keys or making mandatory snapshots nullable."""
         fields = {field.name: field for field in LogEntry._meta.fields}
-        self.assertSetEqual(set(fields), {'id', 'user_email', 'team_name', 'action',
+        self.assertSetEqual(set(fields), {'id', 'actor_id', 'user_email', 'team_name', 'action',
                                          'object_repr', 'object_id', 'changes', 'created_at'})
         self.assertFalse(any(field.is_relation for field in fields.values()))
         for name in ('user_email', 'team_name', 'action', 'object_repr', 'object_id'):
@@ -53,6 +53,8 @@ class HistoricalSnapshotTests(TestCase):
             self.assertFalse(fields[name].null)
         self.assertTrue(fields['team_name'].null)
         self.assertTrue(fields['object_id'].null)
+        self.assertIsInstance(fields['actor_id'], models.PositiveBigIntegerField)
+        self.assertTrue(fields['actor_id'].null)
 
     def test_snapshot_and_export_survive_actor_team_and_target_changes_and_deletions(self):
         """Catches dynamic identity resolution or cascading changes to historical values."""

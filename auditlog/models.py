@@ -4,6 +4,7 @@ from django.utils import timezone
 
 class LogEntry(models.Model):
     """Historical values only: no relationships to mutable application records."""
+    actor_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
     user_email = models.CharField(max_length=254)
     team_name = models.CharField(max_length=200, null=True, blank=True)
     action = models.CharField(max_length=32, db_index=True)

@@ -13,12 +13,12 @@ from .filters import ActivityFilters, filter_dates, filter_context
 @admin.register(LogEntry)
 class ActionHistoryAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
     change_list_template = 'admin/auditlog/change_list.html'
-    list_display = ('log_id', 'created_at', 'user_email', 'team_name', 'action', 'object_type', 'object_repr')
+    list_display = ('log_id', 'created_at', 'actor_id', 'user_email', 'team_name', 'action', 'object_type', 'object_repr')
     list_filter = (ActivityFilters,)
     show_facets = admin.ShowFacets.NEVER
-    search_fields = ('=id', 'user_email', 'team_name', 'object_repr', 'object_id')
+    search_fields = ('=id', '=actor_id', 'user_email', 'team_name', 'object_repr', 'object_id')
     ordering = ('-created_at', '-pk')
-    fields = ('log_id', 'created_at', 'user_email', 'team_name', 'action', 'object_type',
+    fields = ('log_id', 'created_at', 'actor_id', 'user_email', 'team_name', 'action', 'object_type',
               'object_id', 'object_repr', 'details')
     readonly_fields = fields
 
@@ -69,7 +69,7 @@ class ActionHistoryAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
             actor = actor_for_request(request)
             count = write_export(changelist.queryset, response, format)
             LogEntry.objects.create(
-                user_email=actor.user_email, team_name=actor.team_name, action='EXPORT',
+                actor_id=actor.actor_id, user_email=actor.user_email, team_name=actor.team_name, action='EXPORT',
                 object_repr='Audit history',
                 changes={'object_type': 'auditlog.logentry', 'format': format,
                          'row_count': count, 'filters': dict(request.GET.lists())},

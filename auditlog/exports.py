@@ -5,7 +5,7 @@ from datetime import datetime, time, timedelta, timezone
 
 from django.core.serializers.json import DjangoJSONEncoder
 
-FIELDS = ('id', 'created_at', 'user_email', 'team_name', 'action', 'object_type',
+FIELDS = ('id', 'created_at', 'actor_id', 'user_email', 'team_name', 'action', 'object_type',
           'object_id', 'object_repr', 'changes')
 
 

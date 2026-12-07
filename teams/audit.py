@@ -19,12 +19,13 @@ EVENTS = (
 class ActorSnapshot:
     user_email: str
     team_name: str | None
+    actor_id: int | None = None
 
 
 def snapshot_actor(actor):
     if isinstance(actor, ActorSnapshot):
         return actor
-    return ActorSnapshot(actor.email, actor.team.name if actor.team_id else None)
+    return ActorSnapshot(actor.email, actor.team.name if actor.team_id else None, actor.pk)
 
 
 def actor_for_request(request):
@@ -38,7 +39,7 @@ def record(actor, obj, event, *, object_label=None, **details):
         raise ValueError(f'Unsupported audit event: {event}')
     actor = snapshot_actor(actor)
     return LogEntry.objects.create(
-        user_email=actor.user_email, team_name=actor.team_name, action=event,
+        actor_id=actor.actor_id, user_email=actor.user_email, team_name=actor.team_name, action=event,
         object_id=str(obj.pk) if obj.pk is not None else None,
         object_repr=(str(obj) if object_label is None else object_label)[:200],
         changes={'object_type': obj._meta.concrete_model._meta.label_lower, **details},

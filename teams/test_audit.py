@@ -51,6 +51,21 @@ class ActionHistoryTests(TestCase):
         data.update(overrides)
         return self.client.post(reverse('admin:accounts_user_change', args=[self.member.pk]), data)
 
+    def test_actor_id_survives_email_change_and_account_deletion(self):
+        """Catches resolving authors by mutable email or losing IDs on deletion."""
+        actor_id = self.admin.pk
+        original_email = self.admin.email
+        url = reverse('admin:teams_team_change', args=[self.team.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.admin.email = 'renamed-audit-admin@example.com'
+        self.admin.save(update_fields=['email'])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.admin.delete()
+        entries = list(LogEntry.objects.filter(action='VIEW').order_by('pk'))
+        self.assertEqual([entry.actor_id for entry in entries], [actor_id, actor_id])
+        self.assertEqual([entry.user_email for entry in entries],
+                         [original_email, 'renamed-audit-admin@example.com'])
+
     def test_create_team_records_create_and_each_initial_group_link_once(self):
         """Catches duplicate native additions and missing initial group-link events."""
         response = self.client.post(reverse('admin:teams_team_add'), {
@@ -61,6 +76,7 @@ class ActionHistoryTests(TestCase):
         self.assertEqual(self.events(), ['CREATE', 'LINK_GROUP', 'LINK_GROUP'])
         team = Team.objects.get(name='New team')
         for entry in LogEntry.objects.all():
+            self.assertEqual(entry.actor_id, self.admin.pk)
             self.assertEqual(entry.user_email, self.admin.email)
             self.assertEqual(entry.object_type, 'teams.team')
             self.assertEqual(entry.object_id, str(team.pk))
