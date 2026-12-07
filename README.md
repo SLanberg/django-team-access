@@ -75,7 +75,8 @@ I therefore treat the switch as a separate rollout with a permission review.
 
 The preflight command compares legacy staff grants with the permissions of each active team.
 It includes inactive staff because those accounts can return to service later.
-It excludes superusers from loss reports because they retain full access. Customers are also outside this check.
+It reports both missing and newly gained permissions per staff member.
+It excludes superusers from difference reports because they retain full access. Customers are also outside this check.
 
 A successful check covers the database state at that moment.
 Permission changes must stop during the final check and cutover.
@@ -96,8 +97,8 @@ The rollout procedure is:
    python manage.py check_team_cutover
    ```
 
-8. Review each reported difference. Correct team membership or team grants.
-9. Repeat the check until it returns exit status 0.
+8. Review `affected_staff` for losses and `permission_increases` for gains. Correct membership or grants where needed. Losses cannot be approved.
+9. If every increase is intended, explicitly approve the report as described below, then repeat the check until it returns exit status 0.
 10. Repeat the procedure on the final database while permission changes remain stopped.
 11. Apply the remaining migrations. Activate the team permission backend.
 12. Check representative staff accounts, lead operations, and superuser access.
@@ -106,15 +107,40 @@ The rollout procedure is:
 
 Use `--database ALIAS` to select another configured database.
 The preflight command reads data and prints a JSON report.
-Exit status 1 means that staff can lose permissions. Exit status 0 means that no losses were found.
-Inactive staff are included. Superusers and customers are excluded from loss reports.
+Exit status 1 means there are losses or unapproved increases. Exit status 0 means
+there are no losses and any increases have approval for the current state.
+`safe_to_clear_legacy_grants` describes loss coverage only; `ready_for_cutover` includes approval.
+Inactive staff are included. Superusers and customers are excluded from difference reports.
 
-A team grant affects every member. Review possible access increases before adding a missing permission.
+After reviewing every listed increase, copy the report's `approval_fingerprint`:
+
+```sh
+export TEAM_CUTOVER_APPROVAL='<approval_fingerprint from the reviewed report>'
+python manage.py check_team_cutover
+python manage.py migrate
+unset TEAM_CUTOVER_APPROVAL
+```
+
+The fingerprint covers the database alias, staff membership and role state, direct and
+team grants, and permission labels. Changes invalidate approval and require a fresh report
+and review. Approval never overrides losses. Keep permission and membership writes stopped
+throughout cutover; the fingerprint does not lock concurrent writers.
+The environment variable records an operator's explicit decision; it is not an authenticated
+sign-off or a durable approval audit log. Save the reviewed JSON report with rollout evidence.
+For Docker, pass the value explicitly to both commands with
+`docker compose run --rm -e TEAM_CUTOVER_APPROVAL production python manage.py ...`
+(or `staging` for that database).
+
+A team grant affects every member. Review reported access increases before approving a cutover.
 Do not copy all missing grants to a shared team without review.
 
 Migration `accounts.0010` saves legacy access evidence and clears direct staff grants.
-The migration does not run the preflight check or stop when access differs.
-The operator must complete the check before applying this migration.
+Before writing snapshots or clearing grants, the migration independently checks current team coverage.
+It stops with affected account IDs and emails if any non-superuser staff member would lose
+a direct or group permission, including inactive staff. Grants remain intact and the migration
+remains unapplied. Run the preflight command, review membership and team grants, and retry.
+The migration also blocks unapproved permission increases and rechecks the fingerprint
+before making changes. It does not automatically broaden permissions or change membership.
 The preflight command refuses a database where `0010` has already run.
 Use a copy from before cutover to inspect legacy grants.
 
@@ -155,7 +181,9 @@ A working local slice cannot establish production response times.
 
 ### Keeping the remaining risks visible
 
-The manual preflight is the largest rollout risk. Skipping it can remove access, and copying missing grants can give whole teams excessive access.
+The migration blocks cutover when legacy grants are missing from active teams, even if the manual preflight was skipped.
+Permission increases require explicit approval of the reviewed state.
+Careless approval or copying missing grants can still give whole teams excessive access.
 The operator must review both losses and increases, then keep assignments unchanged until cutover completes.
 
 Admin writes and their action records use transactions where implemented.
@@ -279,32 +307,42 @@ python manage.py runserver
 ```
 
 Local commands use staging unless `APP_ENV` selects production.
+Fresh staging seeds introduce team grants and therefore also require cutover review.
+Prepare through `accounts.0009` and `teams.0003`, run the check, and approve intended
+increases using the procedure above before applying the remaining migrations.
+The launcher stops if that approval is missing; it never approves increases automatically.
 Production requires `DJANGO_SECRET_KEY` and suitable `DJANGO_ALLOWED_HOSTS` values.
 
 ## Run the tests
 
 All project tests and test helpers are in `tests/`.
+See [the test guide](tests/README.md) for a behavior map and maintenance conventions.
 Install the development dependencies and Playwright Chromium as shown above.
 Run the full suite:
 
 ```sh
-python manage.py test
+APP_ENV=production DJANGO_SECRET_KEY=test-only-secret python manage.py test
 ```
 
 Run one app's tests:
 
 ```sh
-python manage.py test tests.accounts
-python manage.py test tests.teams
-python manage.py test tests.auditlog
+APP_ENV=production DJANGO_SECRET_KEY=test-only-secret python manage.py test tests.accounts
+APP_ENV=production DJANGO_SECRET_KEY=test-only-secret python manage.py test tests.teams
+APP_ENV=production DJANGO_SECRET_KEY=test-only-secret python manage.py test tests.auditlog
 ```
 
-Browser tests require permission to start a local server.
-The runtime Docker image excludes browser test dependencies.
+Run server-side scenarios or real browser journeys separately:
 
-The latest local review found test setup errors caused by the staging admin seed.
-Two browser test classes also could not start servers under sandbox restrictions.
-A clean full-suite result is still required before submission.
+```sh
+APP_ENV=production DJANGO_SECRET_KEY=test-only-secret python manage.py test --exclude-tag=browser
+APP_ENV=production DJANGO_SECRET_KEY=test-only-secret python manage.py test --tag=browser
+```
+
+Browser tests require Playwright Chromium and permission to start a local server.
+The runtime Docker image excludes browser test dependencies.
+The default full-suite command includes both groups.
+Use `--verbosity 2` to see each behavior's scenario name.
 
 ## Export history
 

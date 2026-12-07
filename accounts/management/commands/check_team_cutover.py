@@ -1,50 +1,17 @@
 """Read-only preflight for the destructive team-only access migration."""
 import json
+from importlib import import_module
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 from django.db.migrations.loader import MigrationLoader
 
-def inspect_team_cutover(apps, database):
-    User = apps.get_model('accounts', 'User')
-    Permission = apps.get_model('auth', 'Permission')
-    labels = {
-        pk: f'{app}.{code}' for pk, app, code in
-        Permission.objects.using(database).values_list('pk', 'content_type__app_label', 'codename')
-    }
-    affected = []
-    checked = 0
-    for user in User.objects.using(database).filter(is_staff=True).select_related('team').order_by('pk'):
-        checked += 1
-        # Superusers retain the global permission bypass.
-        if user.is_superuser:
-            continue
-        legacy = set(user.user_permissions.using(database).values_list('pk', flat=True))
-        legacy.update(user.groups.using(database).values_list('permissions', flat=True))
-        legacy.discard(None)
-        team_permissions = set()
-        if user.team_id and user.team.is_active:
-            team_permissions.update(
-                user.team.groups.using(database).values_list('permissions', flat=True)
-            )
-        missing = legacy - team_permissions
-        if missing:
-            affected.append({
-                'user_id': user.pk, 'email': user.email, 'is_active': user.is_active,
-                'team_id': user.team_id,
-                'team_name': user.team.name if user.team_id else None,
-                'team_active': user.team.is_active if user.team_id else None,
-                'missing_permissions': sorted(labels[pk] for pk in missing),
-            })
-    return {
-        'staff_checked': checked, 'affected_staff': affected,
-        'safe_to_clear_legacy_grants': not affected,
-    }
-
+# Use the frozen migration contract for both reporting and enforcement.
+inspect_team_cutover = import_module('accounts.migrations.0010_team_only_access').inspect_team_cutover
 
 
 class Command(BaseCommand):
-    help = 'Report legacy staff grants that would be lost in the team-only cutover.'
+    help = 'Report permission losses and increases before the team-only cutover.'
     requires_system_checks = []
 
     def add_arguments(self, parser):
@@ -71,5 +38,11 @@ class Command(BaseCommand):
         if affected:
             raise CommandError(
                 f'{len(affected)} staff account(s) have legacy grants absent from their active team.',
+                returncode=1,
+            )
+        if not report['increases_approved']:
+            raise CommandError(
+                'Permission increases require review. Set TEAM_CUTOVER_APPROVAL to the '
+                'reported approval_fingerprint only after approving all listed increases.',
                 returncode=1,
             )

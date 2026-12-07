@@ -7,9 +7,10 @@ from tests.helpers import run_django, temporary_database
 
 class CutoverCheckTests(SimpleTestCase):
     def test_preflight_reports_losses_without_writing_and_passes_after_reconciliation(self):
-        """Catches omitted group grants, unsafe teams, false superuser alarms, and writes."""
+        """Catches omitted grants, unapproved gains, overriding losses, stale approvals, and destructive failed cutovers."""
         code = '''
 import json
+import os
 from io import StringIO
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -62,21 +63,74 @@ except CommandError as error:
     status = error.returncode
 unchanged = before == list(connection.connection.iterdump())
 report = json.loads(output.getvalue())
+# Even the exact fingerprint must never authorize permission losses.
+os.environ['TEAM_CUTOVER_APPROVAL'] = report['approval_fingerprint']
+try:
+    call_command('migrate', verbosity=0)
+    losses_not_approvable = False
+except RuntimeError as error:
+    losses_not_approvable = 'legacy permissions would be lost' in str(error) and before == list(connection.connection.iterdump())
 team.groups.add(editors)
 for user in users:
     if not user.is_superuser:
         user.team = team
         user.save()
 success = StringIO()
-call_command('check_team_cutover', stdout=success)
+try:
+    call_command('check_team_cutover', stdout=success)
+except CommandError:
+    pass
+review = json.loads(success.getvalue())
+before_approval = list(connection.connection.iterdump())
+try:
+    call_command('migrate', verbosity=0)
+    unapproved_blocked = False
+except RuntimeError as error:
+    unapproved_blocked = 'permission increases' in str(error) and before_approval == list(connection.connection.iterdump())
+os.environ['TEAM_CUTOVER_APPROVAL'] = 'incorrect-fingerprint'
+try:
+    call_command('check_team_cutover', stdout=StringIO())
+    wrong_approval_blocked = False
+except CommandError:
+    wrong_approval_blocked = True
+os.environ['TEAM_CUTOVER_APPROVAL'] = review['approval_fingerprint']
+call_command('check_team_cutover', stdout=StringIO())
+# A successful manual check must not authorize later, changed database state.
+team.groups.remove(editors)
+before_cutover = list(connection.connection.iterdump())
+try:
+    call_command('migrate', verbosity=0)
+    blocked_after_change = False
+except RuntimeError:
+    blocked_after_change = before_cutover == list(connection.connection.iterdump())
+team.groups.add(editors)
+# Membership changes invalidate approval even when gains stay the same.
+users[0].is_team_lead = True
+users[0].save()
+try:
+    call_command('migrate', verbosity=0)
+    stale_approval_blocked = False
+except RuntimeError as error:
+    stale_approval_blocked = 'permission increases' in str(error)
+updated = StringIO()
+try:
+    call_command('check_team_cutover', stdout=updated)
+except CommandError:
+    pass
+os.environ['TEAM_CUTOVER_APPROVAL'] = json.loads(updated.getvalue())['approval_fingerprint']
 call_command('migrate', verbosity=0)
+cleared = all(not user.groups.exists() and not user.user_permissions.exists() for user in users)
+customer_preserved = customer.user_permissions.filter(pk=change.pk).exists()
 try:
     call_command('check_team_cutover', stdout=StringIO())
     refused = False
 except CommandError as error:
     refused = 'already applied' in str(error)
 print(json.dumps({'status': status, 'unchanged': unchanged, 'report': report,
-    'success': json.loads(success.getvalue()), 'refused_after_cutover': refused}))
+    'success': json.loads(success.getvalue()), 'refused_after_cutover': refused,
+    'blocked_after_change': blocked_after_change, 'cleared': cleared,
+    'customer_preserved': customer_preserved, 'losses_not_approvable': losses_not_approvable, 'unapproved_blocked': unapproved_blocked,
+    'wrong_approval_blocked': wrong_approval_blocked, 'stale_approval_blocked': stale_approval_blocked}))
 '''
         with temporary_database() as database:
             result = run_django(code, environment='production',
@@ -96,7 +150,22 @@ print(json.dumps({'status': status, 'unchanged': unchanged, 'report': report,
         })
         disabled = next(row for row in affected if row['email'] == 'disabled@example.com')
         self.assertEqual([disabled['team_name'], disabled['team_active']], ['Disabled', False])
-        self.assertEqual(result['success'], {
-            'staff_checked': 7, 'affected_staff': [], 'safe_to_clear_legacy_grants': True,
+        self.assertEqual(result['success']['affected_staff'], [])
+        self.assertTrue(result['success']['safe_to_clear_legacy_grants'])
+        self.assertEqual({row['email']: row['gained_permissions'] for row in result['success']['permission_increases']}, {
+            'covered@example.com': ['teams.change_team'],
+            'group@example.com': ['teams.view_team'],
+            'unassigned@example.com': ['teams.change_team'],
+            'disabled@example.com': ['teams.change_team'],
+            'inactive@example.com': ['teams.change_team'],
         })
+        self.assertFalse(result['success']['ready_for_cutover'])
+        self.assertFalse(result['success']['increases_approved'])
+        self.assertTrue(result['losses_not_approvable'])
+        self.assertTrue(result['unapproved_blocked'])
+        self.assertTrue(result['wrong_approval_blocked'])
+        self.assertTrue(result['stale_approval_blocked'])
         self.assertTrue(result['refused_after_cutover'])
+        self.assertTrue(result['blocked_after_change'])
+        self.assertTrue(result['cleared'])
+        self.assertTrue(result['customer_preserved'])

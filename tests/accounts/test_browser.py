@@ -1,11 +1,13 @@
 """Visible login journey, including form submission, rather than markup alone."""
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.test import tag
 from playwright.sync_api import expect, sync_playwright
 
 from tests.helpers import PASSWORD
 
 
+@tag('browser')
 class AdminBrowserTests(StaticLiveServerTestCase):
     def test_visitor_can_recover_from_wrong_password_and_login_with_email(self):
         """Catches broken redirects, unusable form controls, and a login that never authenticates."""

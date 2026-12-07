@@ -18,7 +18,7 @@ from tests.helpers import create_account
 class TeamHistoryTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.admin = create_account('admin@example.com', is_staff=True, is_superuser=True)
+        cls.admin = create_account('history-test-admin@example.com', is_staff=True, is_superuser=True)
         cls.sales = Team.objects.create(name='Sales')
         cls.support = Team.objects.create(name='Support')
         cls.member = create_account('member@example.com', is_staff=True, team=cls.sales)

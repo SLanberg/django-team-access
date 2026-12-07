@@ -6,14 +6,10 @@ from django.urls import reverse
 
 from auditlog.models import LogEntry
 from accounts.models import User
-from . import test_admin_boundaries
+from tests.helpers import CustomerAdminSetup, create_account
 
 
-class CustomerOperationTests(TestCase):
-    setUpTestData = classmethod(test_admin_boundaries.CustomerAdminTests.setUpTestData.__func__)
-    setUp = test_admin_boundaries.CustomerAdminTests.setUp
-    grant = test_admin_boundaries.CustomerAdminTests.grant
-
+class CustomerOperationTests(CustomerAdminSetup, TestCase):
     def url(self, operation, target=None):
         return reverse(f'admin:accounts_customer_{operation}', args=[(target or self.customer).pk])
 
@@ -52,35 +48,106 @@ class CustomerOperationTests(TestCase):
             self.assertEqual(entry.object_type, 'accounts.user')
             self.assertEqual(entry.object_id, str(target_id))
 
-    def test_each_permission_authorizes_only_its_operation(self):
-        """Catches general edit or sibling command permissions authorizing a command."""
-        for operation in ('block', 'unblock', 'export'):
-            for grant in (None, 'change_customer', 'block_customer', 'unblock_customer', 'export_customer'):
-                with self.subTest(operation=operation, grant=grant):
-                    User.objects.filter(pk=self.customer.pk).update(is_blocked=operation == 'unblock')
-                    LogEntry.objects.all().delete()
-                    self.grant(*([grant] if grant else []))
-                    response = self.client.post(self.url(operation))
-                    allowed = grant == f'{operation}_customer'
-                    self.assertEqual(response.status_code, (200 if operation == 'export' else 302) if allowed else 403)
-                    self.customer.refresh_from_db()
-                    self.assertEqual(self.customer.is_blocked, (operation == 'block') if allowed and operation != 'export' else operation == 'unblock')
-                    self.assertEqual(LogEntry.objects.count(), int(allowed))
-                    if allowed:
-                        entry = LogEntry.objects.get()
-                        self.assertEqual(entry.action, operation.upper())
-                        self.assertEqual(entry.object_id, str(self.customer.pk))
-                        self.assertEqual(entry.user_email, self.staff.email)
+    def test_block_permission_blocks_customer_and_records_actor(self):
+        """Catches authorized blocking that does not persist or record an audit event."""
+        self.grant('block_customer')
 
-    def test_staff_targets_are_rejected_with_and_without_permission(self):
-        """Catches shared-table URLs exporting or changing staff accounts."""
+        response = self.client.post(self.url('block'))
+
+        self.assertEqual(response.status_code, 302)
+        self.customer.refresh_from_db()
+        self.assertTrue(self.customer.is_blocked)
+        entry = LogEntry.objects.get()
+        self.assertEqual(entry.action, 'BLOCK')
+        self.assertEqual(entry.object_id, str(self.customer.pk))
+        self.assertEqual(entry.user_email, self.staff.email)
+
+    def test_unblock_permission_unblocks_customer_and_records_actor(self):
+        """Catches authorized unblocking that leaves the account blocked or unaudited."""
+        User.objects.filter(pk=self.customer.pk).update(is_blocked=True)
+        self.grant('unblock_customer')
+
+        response = self.client.post(self.url('unblock'))
+
+        self.assertEqual(response.status_code, 302)
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.is_blocked)
+        entry = LogEntry.objects.get()
+        self.assertEqual(entry.action, 'UNBLOCK')
+        self.assertEqual(entry.object_id, str(self.customer.pk))
+        self.assertEqual(entry.user_email, self.staff.email)
+
+    def test_block_rejects_missing_edit_unblock_and_export_permissions(self):
+        """Catches another customer permission being accepted as block permission."""
+        for permissions in ((), ('change_customer',), ('unblock_customer',), ('export_customer',)):
+            with self.subTest(permissions=permissions):
+                self.grant(*permissions)
+
+                response = self.client.post(self.url('block'))
+
+                self.assertEqual(response.status_code, 403)
+                self.customer.refresh_from_db()
+                self.assertFalse(self.customer.is_blocked)
+                self.assertFalse(LogEntry.objects.exists())
+
+    def test_unblock_rejects_missing_edit_block_and_export_permissions(self):
+        """Catches block or general edit access also authorizing unblocking."""
+        User.objects.filter(pk=self.customer.pk).update(is_blocked=True)
+        for permissions in ((), ('change_customer',), ('block_customer',), ('export_customer',)):
+            with self.subTest(permissions=permissions):
+                self.grant(*permissions)
+
+                response = self.client.post(self.url('unblock'))
+
+                self.assertEqual(response.status_code, 403)
+                self.customer.refresh_from_db()
+                self.assertTrue(self.customer.is_blocked)
+                self.assertFalse(LogEntry.objects.exists())
+
+    def test_export_rejects_missing_edit_block_and_unblock_permissions(self):
+        """Catches customer data downloads authorized by a different permission."""
+        for permissions in ((), ('change_customer',), ('block_customer',), ('unblock_customer',)):
+            with self.subTest(permissions=permissions):
+                self.grant(*permissions)
+
+                response = self.client.post(self.url('export'))
+
+                self.assertEqual(response.status_code, 403)
+                self.customer.refresh_from_db()
+                self.assertFalse(self.customer.is_blocked)
+                self.assertFalse(LogEntry.objects.exists())
+
+    def test_customer_commands_cannot_target_staff_even_with_permission(self):
+        """Catches customer permissions allowing changes or exports of staff accounts."""
+        self.grant('block_customer', 'unblock_customer', 'export_customer')
+        before = User.objects.filter(pk=self.other_staff.pk).values().get()
         for operation in ('block', 'unblock', 'export'):
-            for granted in (False, True):
-                self.grant(*([f'{operation}_customer'] if granted else []))
-                before = User.objects.filter(pk=self.other_staff.pk).values().get()
+            with self.subTest(operation=operation):
                 response = self.client.post(self.url(operation, self.other_staff))
-                self.assertEqual(response.status_code, 404 if granted or operation != 'export' else 403)
+
+                self.assertEqual(response.status_code, 404)
                 self.assertEqual(User.objects.filter(pk=self.other_staff.pk).values().get(), before)
+                self.assertFalse(LogEntry.objects.exists())
+
+    def test_staff_blocking_routes_hide_staff_without_customer_permissions(self):
+        """Catches customer block routes exposing or mutating staff targets."""
+        before = User.objects.filter(pk=self.other_staff.pk).values().get()
+        for operation in ('block', 'unblock'):
+            with self.subTest(operation=operation):
+                response = self.client.post(self.url(operation, self.other_staff))
+
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(User.objects.filter(pk=self.other_staff.pk).values().get(), before)
+        self.assertFalse(LogEntry.objects.exists())
+
+    def test_staff_export_is_denied_without_export_permission(self):
+        """Catches staff data leaking through a customer URL without export permission."""
+        before = User.objects.filter(pk=self.other_staff.pk).values().get()
+
+        response = self.client.post(self.url('export', self.other_staff))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(User.objects.filter(pk=self.other_staff.pk).values().get(), before)
         self.assertFalse(LogEntry.objects.exists())
 
     def test_get_and_missing_csrf_cannot_execute_commands(self):
@@ -103,22 +170,55 @@ class CustomerOperationTests(TestCase):
             'is_active': True, 'is_blocked': False,
             'created_at': self.customer.created_at.isoformat(), 'last_login': None,
         })
+        self.assertEqual(response.status_code, 200)
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.is_blocked)
         self.assertIn('no-store', response['Cache-Control'])
         self.assertIn('attachment;', response['Content-Disposition'])
         entry = LogEntry.objects.get()
+        self.assertEqual(entry.action, 'EXPORT')
+        self.assertEqual(entry.object_id, str(self.customer.pk))
+        self.assertEqual(entry.user_email, self.staff.email)
         self.assertEqual(entry.object_repr, f'Customer #{self.customer.pk}')
         self.assertEqual(entry.changes, {'object_type': 'accounts.user'})
 
-    def test_audit_failure_rolls_back_changes_and_prevents_export(self):
-        """Catches state commits or downloadable exports when audit recording fails."""
-        self.grant('block_customer', 'unblock_customer', 'export_customer')
-        for operation in ('block', 'unblock', 'export'):
-            User.objects.filter(pk=self.customer.pk).update(is_blocked=operation == 'unblock')
-            with patch('accounts.admin.record', side_effect=RuntimeError('audit unavailable')):
-                with self.assertRaisesMessage(RuntimeError, 'audit unavailable'):
-                    self.client.post(self.url(operation))
-            self.customer.refresh_from_db()
-            self.assertEqual(self.customer.is_blocked, operation == 'unblock')
+    def test_failed_block_audit_leaves_customer_unchanged(self):
+        """Catches block completing when its required audit write fails."""
+        self.grant('block_customer')
+        User.objects.filter(pk=self.customer.pk).update(is_blocked=False)
+
+        with patch('accounts.admin.record', side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaisesMessage(RuntimeError, 'audit unavailable'):
+                self.client.post(self.url('block'))
+
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.is_blocked)
+        self.assertFalse(LogEntry.objects.exists())
+
+    def test_failed_unblock_audit_leaves_customer_unchanged(self):
+        """Catches unblock completing when its required audit write fails."""
+        self.grant('unblock_customer')
+        User.objects.filter(pk=self.customer.pk).update(is_blocked=True)
+
+        with patch('accounts.admin.record', side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaisesMessage(RuntimeError, 'audit unavailable'):
+                self.client.post(self.url('unblock'))
+
+        self.customer.refresh_from_db()
+        self.assertTrue(self.customer.is_blocked)
+        self.assertFalse(LogEntry.objects.exists())
+
+    def test_failed_export_audit_leaves_customer_unchanged(self):
+        """Catches export completing when its required audit write fails."""
+        self.grant('export_customer')
+        User.objects.filter(pk=self.customer.pk).update(is_blocked=False)
+
+        with patch('accounts.admin.record', side_effect=RuntimeError('audit unavailable')):
+            with self.assertRaisesMessage(RuntimeError, 'audit unavailable'):
+                self.client.post(self.url('export'))
+
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.is_blocked)
         self.assertFalse(LogEntry.objects.exists())
 
     def test_repeated_commands_do_not_audit_non_changes(self):
@@ -129,13 +229,17 @@ class CustomerOperationTests(TestCase):
             self.client.post(self.url(operation))
         self.assertEqual(list(LogEntry.objects.order_by('pk').values_list('action', flat=True)), ['BLOCK', 'UNBLOCK'])
 
-    def test_superusers_are_not_customer_targets_and_revoked_team_denies_operations(self):
-        """Catches superuser target leakage and stale team authorization."""
-        from tests.helpers import create_account
+    def test_superusers_are_not_customer_targets(self):
+        """Catches superuser identities being treated as customer targets."""
         root = create_account('root@example.com', is_staff=True, is_superuser=True)
         self.grant('block_customer', 'unblock_customer', 'export_customer')
         for operation in ('block', 'unblock', 'export'):
             self.assertEqual(self.client.post(self.url(operation, root)).status_code, 404)
+        self.assertFalse(LogEntry.objects.exists())
+
+    def test_revoked_team_cannot_block_unblock_or_export_customers(self):
+        """Catches old permissions remaining usable after team deactivation."""
+        self.grant('block_customer', 'unblock_customer', 'export_customer')
         self.team.is_active = False
         self.team.save()
         for operation in ('block', 'unblock', 'export'):

@@ -1,30 +1,12 @@
 """Authorization contracts for the two operational admin workflows."""
-from django.contrib.auth.models import Group, Permission
 from django.test import TestCase
 from django.urls import reverse
 
-from teams.models import Team
 from accounts.models import User
-from tests.helpers import create_account, PASSWORD
+from tests.helpers import CustomerAdminSetup, PASSWORD
 
 
-class CustomerAdminTests(TestCase):
-    @classmethod
-    def setUpTestData(cls):
-        cls.team = Team.objects.create(name='Customer operations')
-        cls.staff = create_account('operator@example.com', is_staff=True, team=cls.team)
-        cls.customer = create_account('client@example.com')
-        cls.other_staff = create_account('colleague@example.com', is_staff=True)
-        cls.group = Group.objects.create(name='Customer editors')
-        cls.team.groups.add(cls.group)
-
-    def setUp(self):
-        self.client.force_login(self.staff)
-
-    def grant(self, *codes):
-        self.group.permissions.set(Permission.objects.filter(
-            content_type__app_label='accounts', codename__in=codes))
-
+class CustomerAdminTests(CustomerAdminSetup, TestCase):
     def test_customer_editor_can_edit_customer_but_cannot_promote_or_assign_them(self):
         """Catches denying ordinary staff work or accepting injected authority fields."""
         self.grant('change_customer')

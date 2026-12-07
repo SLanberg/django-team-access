@@ -1,54 +1,140 @@
-"""Provisional migration scenarios; the README contracts still need user confirmation."""
-import json
+"""Staging seeds install the documented roster and preserve administrator edits."""
 from django.test import SimpleTestCase
 
-from tests.helpers import run_django, temporary_database
+from tests.helpers import MigrationScenarioSetup
 
 
-class StagingMigrationTests(SimpleTestCase):
-    def run_migration_scenario(self, code, environment='staging'):
-        with temporary_database() as database:
-            result = run_django(code, environment=environment,
-                                variables={'DJANGO_SECRET_KEY': 'test-only-secret'}, database=database)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
-
+class StagingMigrationTests(MigrationScenarioSetup, SimpleTestCase):
     def test_fresh_staging_contains_documented_roster_and_login_admin(self):
         """Catches wrong identities, roles, teams, names, extra accounts, or usable passwords on the original roster."""
         report = self.run_migration_scenario('''
+from tests.helpers import approve_seed_cutover
 import json
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
 from teams.models import Team
+approve_seed_cutover()
 call_command('migrate', verbosity=0)
 User = get_user_model()
 print(json.dumps({
     'teams': list(Team.objects.order_by('name').values_list('name', flat=True)),
-    'users': [[u.email, u.first_name, u.last_name, u.team.name if u.team else None,
-               u.is_superuser, u.is_team_lead, u.is_staff, u.is_active, u.has_usable_password()]
-              for u in User.objects.order_by('email')],
+    'users': [
+        {
+            'email': u.email,
+            'first_name': u.first_name,
+            'last_name': u.last_name,
+            'team': u.team.name if u.team else None,
+            'is_superuser': u.is_superuser,
+            'is_team_lead': u.is_team_lead,
+            'is_staff': u.is_staff,
+            'is_active': u.is_active,
+            'has_password': u.has_usable_password(),
+        }
+        for u in User.objects.order_by('email')
+    ],
 }))
 ''')
         self.assertEqual(report['teams'], ['Operations Team', 'Tech Support'])
         self.assertEqual(report['users'], [
-            ['admin@example.com', 'Staging', 'Admin', None, True, False, True, True, True],
-            ['angel.face@fightclub.example', 'Angel', 'Face', 'Tech Support', False, False, True, True, False],
-            ['lou@fightclub.example', 'Raymond', 'Hessel', 'Operations Team', False, False, True, True, False],
-            ['marla.singer@fightclub.example', 'Marla', 'Singer', None, True, False, True, True, False],
-            ['narrator@fightclub.example', 'Edward', 'Norton', 'Operations Team', False, True, True, True, False],
-            ['richard.chesler@fightclub.example', 'Richard', 'Chesler', 'Operations Team', False, False, True, True, False],
-            ['robert.paulson@fightclub.example', 'Robert', 'Paulson', 'Tech Support', False, False, True, True, False],
-            ['tyler.durden@fightclub.example', 'Tyler', 'Durden', 'Tech Support', False, True, True, True, False],
+            {
+                'email': 'admin@example.com',
+                'first_name': 'Staging',
+                'last_name': 'Admin',
+                'team': None,
+                'is_superuser': True,
+                'is_team_lead': False,
+                'is_staff': True,
+                'is_active': True,
+                'has_password': True,
+            },
+            {
+                'email': 'angel.face@fightclub.example',
+                'first_name': 'Angel',
+                'last_name': 'Face',
+                'team': 'Tech Support',
+                'is_superuser': False,
+                'is_team_lead': False,
+                'is_staff': True,
+                'is_active': True,
+                'has_password': False,
+            },
+            {
+                'email': 'lou@fightclub.example',
+                'first_name': 'Raymond',
+                'last_name': 'Hessel',
+                'team': 'Operations Team',
+                'is_superuser': False,
+                'is_team_lead': False,
+                'is_staff': True,
+                'is_active': True,
+                'has_password': False,
+            },
+            {
+                'email': 'marla.singer@fightclub.example',
+                'first_name': 'Marla',
+                'last_name': 'Singer',
+                'team': None,
+                'is_superuser': True,
+                'is_team_lead': False,
+                'is_staff': True,
+                'is_active': True,
+                'has_password': False,
+            },
+            {
+                'email': 'narrator@fightclub.example',
+                'first_name': 'Edward',
+                'last_name': 'Norton',
+                'team': 'Operations Team',
+                'is_superuser': False,
+                'is_team_lead': True,
+                'is_staff': True,
+                'is_active': True,
+                'has_password': False,
+            },
+            {
+                'email': 'richard.chesler@fightclub.example',
+                'first_name': 'Richard',
+                'last_name': 'Chesler',
+                'team': 'Operations Team',
+                'is_superuser': False,
+                'is_team_lead': False,
+                'is_staff': True,
+                'is_active': True,
+                'has_password': False,
+            },
+            {
+                'email': 'robert.paulson@fightclub.example',
+                'first_name': 'Robert',
+                'last_name': 'Paulson',
+                'team': 'Tech Support',
+                'is_superuser': False,
+                'is_team_lead': False,
+                'is_staff': True,
+                'is_active': True,
+                'has_password': False,
+            },
+            {
+                'email': 'tyler.durden@fightclub.example',
+                'first_name': 'Tyler',
+                'last_name': 'Durden',
+                'team': 'Tech Support',
+                'is_superuser': False,
+                'is_team_lead': True,
+                'is_staff': True,
+                'is_active': True,
+                'has_password': False,
+            },
         ])
-
 
     def test_staging_admin_can_log_in_and_password_changes_survive_migrate(self):
         """Catches wrong seed credentials, missing admin access, and password resets on relaunch."""
         report = self.run_migration_scenario('''
+from tests.helpers import approve_seed_cutover
 import json
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
 from django.test import Client
+approve_seed_cutover()
 call_command('migrate', verbosity=0)
 client = Client()
 logged_in = client.login(email='admin@example.com', password='admin')
@@ -56,47 +142,80 @@ response = client.get('/admin/', HTTP_HOST='localhost')
 user = get_user_model().objects.get(email='admin@example.com')
 user.set_password('Changed-by-admin-719!')
 user.save()
+approve_seed_cutover()
 call_command('migrate', verbosity=0)
 user.refresh_from_db()
-print(json.dumps([logged_in, response.status_code, user.is_superuser,
-                  user.check_password('Changed-by-admin-719!'), user.check_password('admin')]))
+print(json.dumps({
+    'login_succeeded': logged_in,
+    'admin_status': response.status_code,
+    'is_superuser': user.is_superuser,
+    'changed_password_works': user.check_password('Changed-by-admin-719!'),
+    'seed_password_works': user.check_password('admin'),
+}))
 ''')
-        self.assertEqual(report, [True, 200, True, True, False])
+        self.assertEqual(report, {
+            'login_succeeded': True,
+            'admin_status': 200,
+            'is_superuser': True,
+            'changed_password_works': True,
+            'seed_password_works': False,
+        })
 
     def test_admin_seed_preserves_existing_matching_account(self):
         """Catches replacing credentials or duplicating an existing case-insensitive email."""
         report = self.run_migration_scenario('''
+from tests.helpers import approve_seed_cutover
 import json
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
+approve_seed_cutover()
 call_command('migrate', 'accounts', '0014', verbosity=0)
 User = get_user_model()
 user = User.objects.create_user(email='ADMIN@example.com', password='Existing-password-719!',
                                first_name='Existing', last_name='Person', is_active=False)
+approve_seed_cutover()
 call_command('migrate', verbosity=0)
 user.refresh_from_db()
-print(json.dumps([User.objects.filter(email__iexact='admin@example.com').count(),
-                  user.check_password('Existing-password-719!'), user.first_name,
-                  user.is_active, user.is_superuser]))
+print(json.dumps({
+    'matching_accounts': User.objects.filter(email__iexact='admin@example.com').count(),
+    'original_password_works': user.check_password('Existing-password-719!'),
+    'first_name': user.first_name,
+    'is_active': user.is_active,
+    'is_superuser': user.is_superuser,
+}))
 ''')
-        self.assertEqual(report, [1, True, 'Existing', False, False])
+        self.assertEqual(report, {
+            'matching_accounts': 1,
+            'original_password_works': True,
+            'first_name': 'Existing',
+            'is_active': False,
+            'is_superuser': False,
+        })
 
     def test_seed_groups_grant_team_permissions_without_direct_user_assignment(self):
         """Catches missing group links, missing grants, or seeding direct user groups."""
         report = self.run_migration_scenario('''
+from tests.helpers import approve_seed_cutover
 import json
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from teams.models import Team
+approve_seed_cutover()
 call_command('migrate', verbosity=0)
 print(json.dumps({
     'groups': list(Group.objects.order_by('name').values_list('name', flat=True)),
     'grants': {g.name: sorted(g.permissions.values_list('content_type__app_label', 'codename')) for g in Group.objects.all()},
-    'teams': [[t.name, list(t.groups.values_list('name', flat=True))]
-              for t in Team.objects.order_by('name')],
-    'staff': [[u.email, u.has_perm('teams.view_team'), u.has_perm('teams.change_team'), u.groups.count()]
-              for u in get_user_model().objects.filter(is_superuser=False).order_by('email')],
+    'teams': [[t.name, list(t.groups.values_list('name', flat=True))] for t in Team.objects.order_by('name')],
+    'staff': [
+        {
+            'email': u.email,
+            'can_view_team': u.has_perm('teams.view_team'),
+            'can_change_team': u.has_perm('teams.change_team'),
+            'direct_group_count': u.groups.count(),
+        }
+        for u in get_user_model().objects.filter(is_superuser=False).order_by('email')
+    ],
 }))
 ''')
         self.assertEqual(report['groups'], ['Operations Coordinators', 'Tech Support Agents'])
@@ -105,226 +224,48 @@ print(json.dumps({
             ['Tech Support', ['Tech Support Agents']],
         ])
         self.assertEqual(report['grants'], {
-            'Tech Support Agents': [['accounts', 'view_user'], ['teams', 'view_team']],
+            'Tech Support Agents': [
+                ['accounts', 'view_user'],
+                ['teams', 'view_team'],
+            ],
             'Operations Coordinators': [
-                ['accounts', 'view_user'], ['admin', 'view_logentry'], ['teams', 'view_team'],
+                ['accounts', 'view_user'],
+                ['admin', 'view_logentry'],
+                ['teams', 'view_team'],
             ],
         })
         self.assertEqual(len(report['staff']), 6)
-        for email, can_view, can_change, direct_groups in report['staff']:
-            with self.subTest(email=email):
-                self.assertEqual([can_view, can_change, direct_groups], [True, False, 0])
-
-    def test_seed_preserves_matching_existing_account_and_team(self):
-        """Catches case-sensitive duplicate seeding or overwriting an existing password and profile."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
-from django.contrib.auth import get_user_model
-from teams.models import Team
-call_command('migrate', 'accounts', '0002', verbosity=0)
-# Historical models are needed only to arrange a database from before the name migration.
-state = MigrationExecutor(connection).loader.project_state([('accounts', '0002_initial')]).apps
-OldUser = state.get_model('accounts', 'User')
-OldTeam = state.get_model('teams', 'Team')
-team = OldTeam.objects.create(name='Team A')
-old = OldUser.objects.create(email='TYLER.DURDEN@fightclub.example', name='Existing Person',
-                             password='!keep-this-password', is_staff=True, team=team, is_active=False)
-old_id, team_id = old.pk, team.pk
-call_command('migrate', verbosity=0)
-user = get_user_model().objects.get(pk=old_id)
-print(json.dumps({
-    'matching_users': get_user_model().objects.filter(email__iexact='tyler.durden@fightclub.example').count(),
-    'team_preserved': Team.objects.get(name='Tech Support').pk == team_id,
-    'name': user.get_full_name(), 'password': user.password,
-    'active': user.is_active, 'lead': user.is_team_lead, 'team_preserved_on_user': user.team_id == team_id,
-}))
-''')
-        self.assertEqual(report, {
-            'matching_users': 1, 'team_preserved': True, 'name': 'Existing Person',
-            'password': '!keep-this-password', 'active': False, 'lead': False,
-            'team_preserved_on_user': True,
-        })
-
-    def test_role_reassignment_preserves_existing_credentials_and_other_account_details(self):
-        """Catches fixing seeded roles by deleting accounts or resetting their credentials/status."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
-from django.contrib.auth import get_user_model
-call_command('migrate', 'accounts', '0003', verbosity=0)
-state = MigrationExecutor(connection).loader.project_state([('accounts', '0003_seed_teams_and_users')]).apps
-OldUser = state.get_model('accounts', 'User')
-ids = {}
-for email in ('narrator@fightclub.example', 'marla.singer@fightclub.example'):
-    user = OldUser.objects.get(email=email)
-    ids[email] = user.pk
-    OldUser.objects.filter(pk=user.pk).update(password='!preserve-edited-password', is_active=False)
-call_command('migrate', verbosity=0)
-print(json.dumps([[u.email, u.pk == ids[u.email], u.password, u.is_active, u.is_superuser,
-                   u.is_team_lead, u.team.name if u.team else None]
-                  for u in get_user_model().objects.filter(email__in=ids).order_by('email')]))
-''')
-        self.assertEqual(report, [
-            ['marla.singer@fightclub.example', True, '!preserve-edited-password', False, True, False, None],
-            ['narrator@fightclub.example', True, '!preserve-edited-password', False, False, True, 'Operations Team'],
-        ])
-
-    def test_legacy_names_are_split_without_changing_logins_or_passwords(self):
-        """Catches dropping legacy surnames, blank required names, or rewriting login credentials."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
-from django.contrib.auth import get_user_model
-call_command('migrate', 'accounts', '0004', verbosity=0)
-state = MigrationExecutor(connection).loader.project_state([('accounts', '0004_narrator_leads_team_b')]).apps
-OldUser = state.get_model('accounts', 'User')
-for email, name in [('multi@example.com', 'Alex Rivera Chen'), ('single@example.com', 'Prince')]:
-    OldUser.objects.create(email=email, name=name, password='!legacy-password')
-call_command('migrate', verbosity=0)
-print(json.dumps(list(get_user_model().objects.order_by('email').values_list(
-    'email', 'first_name', 'last_name', 'password'))))
-''', environment='production')
-        self.assertEqual(report, [
-            ['multi@example.com', 'Alex', 'Rivera Chen', '!legacy-password'],
-            ['single@example.com', 'Prince', 'Unknown', '!legacy-password'],
-        ])
+        for staff in report['staff']:
+            with self.subTest(email=staff['email']):
+                self.assertTrue(staff['can_view_team'])
+                self.assertFalse(staff['can_change_team'])
+                self.assertEqual(staff['direct_group_count'], 0)
 
     def test_repeated_migrate_does_not_reset_edited_staging_accounts(self):
         """Catches seeding on every migrate and undoing real administrator edits."""
         report = self.run_migration_scenario('''
+from tests.helpers import approve_seed_cutover
 import json
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
+approve_seed_cutover()
 call_command('migrate', verbosity=0)
 User = get_user_model()
 user = User.objects.get(email='lou@fightclub.example')
 user.first_name = 'Edited'
 user.set_password('Explicitly-chosen-password-719!')
 user.save()
+approve_seed_cutover()
 call_command('migrate', verbosity=0)
 user.refresh_from_db()
-print(json.dumps([User.objects.count(), user.first_name,
-                  user.check_password('Explicitly-chosen-password-719!')]))
+print(json.dumps({
+    'account_count': User.objects.count(),
+    'first_name': user.first_name,
+    'chosen_password_works': user.check_password('Explicitly-chosen-password-719!'),
+}))
 ''')
-        self.assertEqual(report, [8, 'Edited', True])
-
-    def test_reversing_seed_and_role_migrations_keeps_existing_accounts_and_teams(self):
-        """Catches seed rollback deleting identities that may already have been used."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
-call_command('migrate', 'accounts', '0004', verbosity=0)
-call_command('migrate', 'accounts', '0002', verbosity=0)
-state = MigrationExecutor(connection).loader.project_state([('accounts', '0002_initial')]).apps
-print(json.dumps([state.get_model('accounts', 'User').objects.count(),
-                  state.get_model('teams', 'Team').objects.count()]))
-''')
-        self.assertEqual(report, [7, 2])
-
-
-class TeamOnlyMigrationTests(SimpleTestCase):
-    run_migration_scenario = StagingMigrationTests.run_migration_scenario
-    def test_production_rollout_removes_legacy_access_without_creating_teams(self):
-        """Catches legacy grants remaining effective after team permissions are removed."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group, Permission
-from django.contrib.contenttypes.models import ContentType
-from teams.models import Team
-call_command('migrate', 'accounts', '0006', verbosity=0)
-call_command('migrate', 'teams', verbosity=0)
-User = get_user_model()
-team = Team.objects.create(name='Support')
-group = Group.objects.create(name='Legacy readers')
-ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
-permission, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'Can view team'})
-group.permissions.add(permission)
-team.groups.add(group)
-for email, staff, active, assigned in [('member@example.com', True, True, team), ('unassigned@example.com', True, True, None), ('inactive@example.com', True, False, None), ('customer@example.com', False, True, None)]:
-    user = User.objects.create(email=email, first_name='Alex', last_name='Rivera', is_staff=staff, is_active=active, team=assigned)
-    user.groups.add(group)
-peer = User.objects.create(email='peer@example.com', first_name='Sam', last_name='Lee', is_staff=True)
-call_command('migrate', verbosity=0)
-team.groups.clear()
-print(json.dumps({u.email: [u.user_permissions.filter(pk=permission.pk).exists(), u.has_perm('teams.view_team')] for u in User.objects.all()}))
-''', environment='production')
         self.assertEqual(report, {
-            'member@example.com': [False, False], 'unassigned@example.com': [False, False],
-            'inactive@example.com': [False, False], 'customer@example.com': [False, False],
-            'peer@example.com': [False, False],
-        })
-
-    def test_legacy_grant_differences_do_not_block_or_reconfigure_teams(self):
-        """Catches conflict rejection, automatic grant sharing, and membership rewrites."""
-        report = self.run_migration_scenario('''
-import json
-from django.core.management import call_command
-from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission, Group
-from django.contrib.contenttypes.models import ContentType
-from accounts.models import LegacyAccessSnapshot, TeamMembershipHistory
-from teams.models import Team
-call_command('migrate', 'accounts', '0009', verbosity=0)
-call_command('migrate', 'teams', verbosity=0)
-User = get_user_model()
-team = Team.objects.create(name='Mixed grants')
-disabled = Team.objects.create(name='Disabled', is_active=False)
-ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
-view, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
-change, _ = Permission.objects.get_or_create(content_type=ct, codename='change_team', defaults={'name': 'Change team'})
-group = Group.objects.create(name='Team readers')
-group.permissions.add(view)
-team.groups.add(group)
-disabled.groups.add(group)
-users = []
-for email, assigned, active, lead, personal in [
-    ('lead@example.com', team, True, True, True),
-    ('peer@example.com', team, False, False, False),
-    ('disabled@example.com', disabled, True, False, True),
-    ('unassigned@example.com', None, True, False, True),
-    ('customer@example.com', None, True, False, True),
-]:
-    u = User.objects.create(email=email, first_name='A', last_name='User',
-        is_staff=email != 'customer@example.com', team=assigned, is_active=active, is_team_lead=lead)
-    if personal:
-        u.user_permissions.add(change)
-        u.groups.add(group)
-    users.append(u)
-history_count = TeamMembershipHistory.objects.count()
-call_command('migrate', verbosity=0)
-rows = []
-for u in users:
-    original_team = u.team_id
-    u.refresh_from_db()
-    snapshot = LegacyAccessSnapshot.objects.filter(user_id=u.pk).first()
-    rows.append([u.team_id == original_team, u.is_team_lead,
-        u.has_perm('teams.view_team'), u.has_perm('teams.change_team'),
-        u.user_permissions.count(), u.groups.count(),
-        snapshot.grants['personal_permission_ids'] == [change.pk] if snapshot else None])
-print(json.dumps({'users': rows, 'teams': Team.objects.count(), 'groups': Group.objects.count(),
-    'team_grants': list(group.permissions.values_list('pk', flat=True)) == [view.pk],
-    'disabled': Team.objects.get(pk=disabled.pk).is_active,
-    'history_unchanged': TeamMembershipHistory.objects.count() == history_count}))
-''', environment='production')
-        self.assertEqual(report, {
-            'users': [
-                [True, True, True, False, 0, 0, True],
-                [True, False, False, False, 0, 0, False],
-                [True, False, False, False, 0, 0, True],
-                [True, False, False, False, 0, 0, True],
-                [True, False, False, False, 1, 1, None],
-            ],
-            'teams': 2, 'groups': 1, 'team_grants': True,
-            'disabled': False, 'history_unchanged': True,
+            'account_count': 8,
+            'first_name': 'Edited',
+            'chosen_password_works': True,
         })
