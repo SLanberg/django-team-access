@@ -1,95 +1,388 @@
-## Why this data model?
+# Team access for Django admin
 
-По условиям ТЗ предполагалось переиспользование пользовательской модели Django. С учетом ограниченного времени и готовой инфраструктуры аутентификации и администрирования я выбрал общую модель пользователя для всех категорий учетных записей (клиентов, сотрудников, руководителей команд и администраторов).
+Every staff permission change originally needed a superuser. Groups already described the work, but superusers still assigned those groups to individual people.
+The assignment asks team leads to take over membership decisions. I kept superusers responsible for the permissions that membership provides.
 
-В текущей реализации используется собственная модель User на основе AbstractBaseUser и PermissionsMixin. Customer и StaffMembership — ее proxy-модели: они позволяют отдельно настроить административные интерфейсы и разрешения, но используют одну таблицу. Руководитель команды и администратор представлены ролями в общей модели.
+I built this slice with Django 5.2, SQLite, and the Django admin interface.
+The four-day limit shaped the scope: team access, action history, and a way to check the switch from existing grants.
+All sample accounts use fictional data.
 
-В production-проекте, где я самостоятельно определял бы архитектуру, я бы рассмотрел отдельную модель клиента и отделил ее от учетных записей сотрудников. Это позволило бы убрать из клиентской модели служебные поля и связи, например принадлежность к команде и административные разрешения, а также уменьшить риск случайного повышения привилегий клиента. Такое разделение создает более явную границу между клиентской и внутренней частями системы.
+## Design: moving access to the team
 
-Такое разделение в этом проекте было бы аутентификация клиентов потребовала бы отдельного решения, Часть общей инфраструктуры пришлось бы обобщить или продублировать, появились бы дополнительные правила идентификации (например, может ли один email принадлежать одновременно клиенту и сотруднику)
+### Keeping the shared account table
 
-## Permissions & security?
+The starting model puts customers and staff in one table. I kept that structure to follow the assignment and reuse Django authentication.
+The custom `User` model uses `AbstractBaseUser` and `PermissionsMixin`.
+The `Customer` and `StaffMembership` proxy models give the two account types separate admin interfaces without separate tables.
+I used required first and last names instead of the seed model's optional `name` field.
 
-![alt text](image.png)
+This choice keeps the implementation small, but the shared table needs strict access controls.
+A customer must not become staff through an ordinary customer edit.
+Separate tables would make that boundary clearer, but they would also need additional identity and authentication rules.
 
-При деактивации команда помечается как неактивная, и ее участники теряют предоставляемые через нее разрешения. Связи с участниками и группами сохраняются, поэтому при повторной активации команды разрешения снова становятся доступны. Для суперпользователей сохраняется обход ограничений по команде.
+### Giving leads a limited responsibility
 
-Для активных суперпользователей предусмотрен обход ограничений по команде. Django уже предоставляет им все разрешения, поэтому дополнительные проверки принадлежности к команде также учитывают user.is_superuser.
+I put the team link on the staff account. This allows one team per person and permits an unassigned account.
+Customers cannot belong to teams. Each team has a unique name, a description, an active state, and permission groups.
 
-## Audit logging?
+A superuser creates teams, links existing groups, and assigns the lead mark.
+A lead can then add unassigned staff to their own active team or remove ordinary members.
+The lead cannot edit account details, change team permissions, or take members from another team.
+I also prevent leads from changing their own membership or the membership of another lead or superuser.
+These limits keep a membership decision from becoming a way to change administrative authority.
 
-В проекте аудит хранит данные на момент действия: ID пользователя, его email, название команды, время, действие и объект. Поэтому смена email, переход в другую команду или удаление аккаунта не меняют прошлое — по журналу можно восстановить, кто и что сделал.
+### Making membership determine access
 
-## Migration?
+Keeping direct grants active would leave two sources of staff permissions.
+Removing someone from a team could then leave access through an old personal assignment.
+I chose one source: the groups of the staff member's active team.
+Direct user permissions and direct user group assignments no longer grant access. Active superusers keep full access.
+Blocked accounts cannot sign in.
 
-### Team-only access dry run
+This rule requires a custom permission backend in place of Django's normal group lookup.
+Permission results can be reused within one read request. Write operations check current access, and later requests load current permissions.
+Authorization failures produce structured records on stderr.
 
-Before applying `accounts.0010_team_only_access`, run this read-only check on a
-database copy prepared through `accounts.0009` and `teams.0003`:
+Deactivating a team removes its permissions while keeping its membership and group links.
+Its leads also lose membership management access. Activating the team restores the retained permissions.
+I chose this behavior so that a temporary suspension does not require the team to be rebuilt.
+Restoring access without another approval remains a product question.
+
+### Preserving the team behind an action
+
+A current team link cannot explain an old action after a staff member moves teams.
+I therefore store the actor ID, email, and team name in each new `auditlog.LogEntry`.
+The record also stores the time, action, and target object.
+Later account edits, team changes, and account deletion do not change these values.
+
+The object History page uses these records. A staff profile also shows team transitions and changes to the lead mark.
+Management commands export staff activity, object history, and history for a selected period in JSON or CSV.
+
+Old Django admin records present a different problem: the source did not record historical teams or reliable historical email values.
+The import keeps those values unknown and retains the email found at import time as separate evidence.
+Using the current team as an old team label would give a false account of the action.
+
+## Rollout plan
+
+Existing staff already have access through direct groups. Moving them to teams can change that access in both directions.
+A missing team permission can stop necessary work. A shared team grant can give another member more access than intended.
+I therefore treat the switch as a separate rollout with a permission review.
+
+The preflight command compares legacy staff grants with the permissions of each active team.
+It includes inactive staff because those accounts can return to service later.
+It excludes superusers from loss reports because they retain full access. Customers are also outside this check.
+
+A successful check covers the database state at that moment.
+Permission changes must stop during the final check and cutover.
+The deployment must keep the old permission behavior until that point.
+The repository does not automate this deployment stage.
+
+The rollout procedure is:
+
+1. Identify the source database and its migration state.
+2. Stop permission and membership changes during the final cutover.
+3. Stop other database writers before an SQLite backup or file import.
+4. Make a consistent backup. Test database restoration before cutover.
+5. Prepare a database copy through `accounts.0009` and `teams.0003`.
+6. Review team membership and group permissions on that copy.
+7. Run the preflight command:
+
+   ```sh
+   python manage.py check_team_cutover
+   ```
+
+8. Review each reported difference. Correct team membership or team grants.
+9. Repeat the check until it returns exit status 0.
+10. Repeat the procedure on the final database while permission changes remain stopped.
+11. Apply the remaining migrations. Activate the team permission backend.
+12. Check representative staff accounts, lead operations, and superuser access.
+13. Compare account counts, memberships, and permission sets with the saved evidence.
+14. Resume service only when the checks are satisfactory.
+
+Use `--database ALIAS` to select another configured database.
+The preflight command reads data and prints a JSON report.
+Exit status 1 means that staff can lose permissions. Exit status 0 means that no losses were found.
+Inactive staff are included. Superusers and customers are excluded from loss reports.
+
+A team grant affects every member. Review possible access increases before adding a missing permission.
+Do not copy all missing grants to a shared team without review.
+
+Migration `accounts.0010` saves legacy access evidence and clears direct staff grants.
+The migration does not run the preflight check or stop when access differs.
+The operator must complete the check before applying this migration.
+The preflight command refuses a database where `0010` has already run.
+Use a copy from before cutover to inspect legacy grants.
+
+If validation fails, stop writes and restore the backup with the previous application version.
+The access snapshot is evidence. It is not an automatic rollback procedure.
+Keep the backup until the rollout review is complete.
+
+## Trade-offs: where I limited the solution
+
+### Choosing which reads belong in history
+
+I deliberately record object changes, protected operations, exports, and successful object detail reads.
+I exclude list views, searches, filters, pagination, and history reads.
+Reads of audit records and failed requests also stay outside object history. Authorization failures go separately to stderr.
+
+I made this choice to limit repeated records from routine navigation and keep the history focused on individual object access.
+Opening a customer profile creates a read record. Moving through customer list pages does not.
+The cost is specific: the history cannot prove which lists or search results a staff member saw.
+
+This is my interpretation of requirement 9, which asks for read and write logging.
+It deliberately limits the broader wording, "every admin action."
+The product owner must confirm whether this scope meets the audit need. The current tests enforce this decision.
+If navigation must also be recorded, I would add one event per request with the resource and permitted filter details.
+That approach would avoid a separate read record for every customer displayed in a list.
+
+### Keeping local setup small without claiming production scale
+
+SQLite lets a reviewer run the project without a separate database service.
+It does not demonstrate operation with tens of millions of customers or concurrent production traffic.
+I would evaluate PostgreSQL for that environment.
+
+The customer list is a busy page, so I replaced full counts and large offsets with bounded cursor navigation by email.
+Team data is loaded with staff records where needed. Permission checks use team groups and request caching.
+Search and audit history still need production query measurements and suitable indexes.
+A working local slice cannot establish production response times.
+
+### Keeping the remaining risks visible
+
+The manual preflight is the largest rollout risk. Skipping it can remove access, and copying missing grants can give whole teams excessive access.
+The operator must review both losses and increases, then keep assignments unchanged until cutover completes.
+
+Admin writes and their action records use transactions where implemented.
+Direct model changes outside the admin or membership service do not automatically create action records.
+The audit table also has no external tamper protection or retention policy.
+Those limits matter if the history later becomes compliance evidence.
+
+Within the four-day assignment, I prioritized access rules, history, and rollout checks.
+I left out CI/CD, Kubernetes, additional frontend APIs, and external monitoring services.
+Automatic access reconciliation, automatic rollback, and production load testing also remain outside the slice.
+The Docker setup supports local review. Public hosting and HTTPS configuration need separate work.
+
+## Assumptions
+
+- A staff account can remain unassigned and have no team permissions.
+- A team can have more than one lead.
+- Leads can add existing unassigned staff. Superusers create staff accounts.
+- Only superusers can transfer staff directly between teams.
+- Leads cannot remove themselves or another lead.
+- Team activation restores the retained group permissions.
+- Unknown historical teams must remain unknown.
+- Object detail reads meet the selected read audit scope.
+- Export dates use UTC. Both boundary dates are included.
+- Export commands run under operator control with database access.
+
+## Questions for the product owner
+
+1. Does the selected audit scope meet the requirement for read logging?
+2. Is there a reliable source of historical team membership and actor email?
+3. Where is the source database, and which migration state does it use?
+4. Who approves permission increases when legacy grants differ within a team?
+5. Can leads remove themselves or other leads?
+6. Should team activation restore access without another approval?
+7. Who can read or export staff activity, and how long must records remain?
+8. What response time and concurrent traffic must the customer pages support?
+
+## Run the project
+
+### Start with the macOS launcher
+
+Install Docker Engine and Docker Compose v2.
+Double-click `start_server.command`, or run:
 
 ```sh
-python manage.py check_team_cutover
+./start_server.command
 ```
 
-Use `--database ALIAS` to select a configured database. The command prints JSON
-listing staff accounts whose personal or user-group permissions are absent from
-their active team's groups. It exits with status 1 when it finds gaps, or 0 when
-none remain. Inactive staff are included to protect their assigned grants upon
-reactivation; superusers retain their permission bypass and are excluded from
-loss reports. Customers are outside this staff cutover check.
+The launcher uses an available Docker engine.
+It can start Colima or Docker Desktop when installed.
+It creates missing secrets, builds the image, and prepares fresh databases.
+It stops if an existing database has pending migrations.
+Follow the rollout plan before applying migrations to an existing database.
 
-Review each gap and reconcile team grants or membership before rerunning. Adding
-a permission to a team gives it to all members, so do not automatically copy every
-reported grant. This standalone command is an example preflight check: it does not change data
-or run automatically during `migrate`. Review its report before proceeding.
-Its result covers the inspected database state only; pause permission and
-membership changes and rerun against the final database before cutover. Activate
-the team-only application behavior only after a successful check and cutover.
-After `0010` has run, the command refuses to check cleared legacy data; use a
-pre-cutover copy instead.
+The launcher preserves existing configuration and data.
+It does not import local SQLite files into Docker volumes.
+Containers continue to run after the launcher closes.
 
-Миграция должна выполняться непосредственно с той базы данных, которую мы планируем мигрировать.
+### Start Docker manually
 
-Чтобы качественно провести этот этап, необходимо:
+1. Copy the example configuration:
 
-1. Сделать резервную копию production DB и подготовить понятный план rollback на случай неудачной миграции.
-2. Выполнить dry run на новой базе данных.
-3. Реализовать логику, которая будет выявлять потерянные permissions.
-4. Реализовать проверку целостности данных: сравнить количество пользователей, ролей, групп и назначенных permissions до и после миграции.
-5. Обеспечить идемпотентность миграции либо предусмотреть защиту от её повторного выполнения, если это применимо.
-6. Провести миграцию с учётом изменений в спецификациях и возможных дополнительных корректировок, чтобы не потерять существующие permissions.
-7. Определить механизм обработки изменений в production DB, которые могут произойти между созданием hot DB copy и финальной миграцией.
+   ```sh
+   cp .env.example .env
+   ```
 
-После того как мы убедимся в корректности результатов dry run и всех проверок, можно переходить к финальной миграции из последней hot DB copy в наш проект.
+2. Generate a secret:
 
-Финальную миграцию желательно запланировать на первую половину недели, утром, когда основная часть команды находится на работе. Необходимо заранее согласовать окно миграции, обеспечить доступность ответственных инженеров и возможность оперативного rollback в случае возникновения проблем. План на случай грустных событий должен быть продуман и прописан, авось не наш метод.
+   ```sh
+   python3 -c 'import secrets; print(secrets.token_urlsafe(50))'
+   ```
 
-## Trade-offs?
+3. Set `DJANGO_SECRET_KEY` in `.env` to the generated value.
+4. Generate a second value. Set `STAGING_SECRET_KEY` to that value.
+5. Initialize fresh databases and start the services:
 
-В рамках тестового задания я сознательно ограничил объём реализации. На выполнение было отведено четыре дня, поэтому приоритетом было решение поставленных задач, а не построение полноценной production-инфраструктуры.
+   ```sh
+   docker compose build
+   docker compose run --rm production python manage.py migrate
+   docker compose run --rm staging python manage.py migrate
+   docker compose run --rm production python manage.py createsuperuser
+   docker compose up -d --remove-orphans
+   ```
 
-Я не стал добавлять CI/CD, GitHub Actions, Kubernetes, сложные процессы разработки и развёртывания, дополнительные API для frontend и изменения существующего UI, которые не требовались для решения задачи.
+| Service | Admin URL | Debug mode | Fresh database accounts |
+| --- | --- | --- | --- |
+| Production | http://localhost:4242/admin/ | Off | No sample accounts |
+| Staging | http://localhost:4343/admin/ | On | Eight sample accounts |
 
-Также не стал внедрять дополнительные системы мониторинга, honeypots, AI-агентов для автоматизации работы операторов и другие механизмы, которые имеют смысл в более крупной production-системе если стоит метрика снижения мануального труда.
+Staging includes `admin@example.com` with password `admin`.
+The other seven sample accounts have unusable passwords.
+The staging admin migration preserves an existing matching account and later password changes.
+Use these credentials only in the local staging environment.
 
-**Database.** Для текущего объёма задачи я использовал SQLite. Она покрывает необходимые требования и не требует дополнительной инфраструктуры. Для production-системы с конкурентной нагрузкой и перспективой масштабирования я выбрал бы PostgreSQL.
+Each service has its own database volume, secret, and browser cookies.
+`PRODUCTION_PORT` and `STAGING_PORT` select the local ports.
+Compose sets `APP_ENV` for each service.
+Old `.env` values for `APP_ENV` and `PORT` do not select a service.
 
-**Security.** Я не стал менять существующие криптографические механизмы и добавлять отдельную инфраструктуру безопасности без конкретных требований. Такие изменения должны основываться на модели угроз и требованиях production-среды.
+Docker binds the ports to localhost.
+The image uses Gunicorn with one worker and runs as UID/GID 10001.
+WhiteNoise serves static files. Application logs use stdout and stderr.
+The health check tests TCP access. It does not test database readiness.
+Container startup does not apply migrations.
 
-Основной принцип — KISS. Я предпочёл потратить доступное время на корректность разрешений, целостность данных, аудит и миграцию, а не на преждевременное усложнение проекта.
+### Run without Docker
 
-Все перечисленные решения — осознанные компромиссы с учётом четырёхдневного срока и ограниченного объёма тестового задания.
+Use a Python version supported by the pinned Django release.
+Run these commands from the repository root:
 
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python manage.py migrate
+python manage.py runserver
+```
 
-## Tests
+Local commands use staging unless `APP_ENV` selects production.
+Production requires `DJANGO_SECRET_KEY` and suitable `DJANGO_ALLOWED_HOSTS` values.
 
-All tests and shared test helpers live in `tests/`, grouped by Django app.
-Run the full suite from the project root:
+## Run the tests
+
+All project tests and test helpers are in `tests/`.
+Install the development dependencies and Playwright Chromium as shown above.
+Run the full suite:
 
 ```sh
 python manage.py test
 ```
 
-Run one app's tests with `python manage.py test tests.accounts` (or
-`tests.auditlog` / `tests.teams`). Browser tests require the development
-dependencies and Playwright Chromium installed.
+Run one app's tests:
+
+```sh
+python manage.py test tests.accounts
+python manage.py test tests.teams
+python manage.py test tests.auditlog
+```
+
+Browser tests require permission to start a local server.
+The runtime Docker image excludes browser test dependencies.
+
+The latest local review found test setup errors caused by the staging admin seed.
+Two browser test classes also could not start servers under sandbox restrictions.
+A clean full-suite result is still required before submission.
+
+## Export history
+
+Run these examples in the configured application environment:
+
+```sh
+python manage.py export_staff_activity --email operator@example.com --format json --output staff.json
+python manage.py export_object_history --object-type accounts.user --object-id 42 --format csv --output object.csv
+python manage.py export_history_by_period --start 2026-12-01 --end 2026-12-07 --format json --output period.json
+```
+
+Omit `--output` to write to stdout.
+Staff activity uses the email recorded at the time of the action.
+An email change can require separate exports for each historical email.
+
+## Database operations
+
+### Import an existing database
+
+Stop writers and make a consistent source backup first.
+Use the SQLite backup API or a database file closed by all writers.
+Do not copy a live SQLite file with pending WAL data.
+
+The following command replaces the production volume's database:
+
+```sh
+docker compose stop production
+docker compose run --rm --no-deps -T production sh -c 'cat > /data/db.production.sqlite3' < /path/to/backup.sqlite3
+```
+
+Select the service that matches the source environment.
+Do not automatically copy production data into staging.
+Follow the rollout plan before applying pending migrations.
+For a database at the required preflight state, run:
+
+```sh
+docker compose run --rm production python manage.py check_team_cutover
+```
+
+### Logs and checks
+
+```sh
+docker compose logs -f production
+docker compose exec production python manage.py check
+```
+
+After code changes, build the image and review pending migrations.
+Apply approved migrations before starting the new service version.
+
+### Backup and restore
+
+Stop all writers before this backup procedure:
+
+```sh
+docker compose stop production
+docker compose run --rm production python -c 'import os, sqlite3; from pathlib import Path; p = Path("/data") / ("db." + os.environ["APP_ENV"] + ".sqlite3"); sqlite3.connect(p).backup(sqlite3.connect("/data/backup.sqlite3"))'
+docker compose run --rm -T production cat /data/backup.sqlite3 > backup.sqlite3
+```
+
+Check the backup before restarting production:
+
+```sh
+docker compose up -d --remove-orphans
+```
+
+To restore, use the import procedure with the verified backup.
+Use the application version that matches the restored database.
+
+Production uses the `app_data` volume. Staging uses `staging_data`.
+Both volumes remain after `docker compose down`.
+`docker compose down -v` deletes both volumes and their databases.
+Keep separate backup copies and retain the same Compose project name to reuse existing volumes.
+
+The launcher replaces the old single `app` container during an upgrade.
+It retains the original production volume.
+The new staging service uses a separate volume.
+Old staging data in the production volume is not imported automatically.
+
+## Documentation terms
+
+This document follows the ASD-STE100 approach to short sentences, direct instructions, and consistent terms.
+Software identifiers and product names are technical terms.
+See the [official ASD-STE100 specification](https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf).
+
+| Term | Meaning |
+| --- | --- |
+| Cutover | The switch from direct staff grants to team permissions. |
+| Grant | An assigned permission. |
+| Lead | A staff member authorized to manage membership of their own team. |
+| Preflight | The access check before cutover. |
+| Proxy model | A Django model with a separate interface that uses an existing table. |
+| Superuser | An account with full administrative access. |

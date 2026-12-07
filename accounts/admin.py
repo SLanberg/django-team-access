@@ -31,19 +31,23 @@ class BlockingAdminMixin:
     def get_urls(self):
         return self.blocking_urls() + super().get_urls()
 
-    def change_view(self, request, object_id, form_url='', extra_context=None):
-        obj = self.get_object(request, object_id)
-        buttons = []
-        if obj:
-            operation = 'unblock' if obj.is_blocked else 'block'
-            if can_set_blocked(request.user, obj, operation):
-                buttons.append({
-                    'label': f'{operation.capitalize()} account',
-                    'url': reverse(f'admin:{self.opts.app_label}_{self.opts.model_name}_{operation}', args=[obj.pk]),
-                })
-        return super().change_view(request, object_id, form_url, {
-            **(extra_context or {}), 'blocking_buttons': buttons,
-        })
+    def can_change_blocking(self, request, obj):
+        return obj is not None and can_set_blocked(
+            request.user, obj, 'unblock' if obj.is_blocked else 'block',
+        )
+
+    def blocking_readonly_fields(self, request, obj, fields):
+        fields = tuple(field for field in fields if field != 'is_blocked')
+        return fields if self.can_change_blocking(request, obj) else (*fields, 'is_blocked')
+
+    def save_blocking(self, request, obj, previous):
+        if previous is None or previous.is_blocked == obj.is_blocked:
+            return
+        actor = User.objects.select_for_update().get(pk=request.user.pk)
+        operation = 'block' if obj.is_blocked else 'unblock'
+        if not can_set_blocked(actor, previous, operation):
+            deny_access(request=request, target=obj.pk, reason='target_not_authorized')
+        record(actor_for_request(request), obj, operation.upper())
 
     @transaction.atomic
     def blocking_operation(self, request, object_id, operation):
@@ -148,8 +152,10 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         if not request.user.is_superuser:
-            return ('email', 'first_name', 'last_name', 'team_history', 'is_blocked')
-        return super().get_readonly_fields(request, obj)
+            return self.blocking_readonly_fields(
+                request, obj, ('email', 'first_name', 'last_name', 'team_history'),
+            )
+        return self.blocking_readonly_fields(request, obj, super().get_readonly_fields(request, obj))
 
     def get_list_filter(self, request):
         return self.list_filter if request.user.is_superuser else ()
@@ -175,6 +181,7 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
     def save_model(self, request, obj, form, change):
         if request.user.is_superuser:
             previous = User.objects.select_for_update().get(pk=obj.pk) if change else None
+            self.save_blocking(request, obj, previous)
             super().save_model(request, obj, form, change)
             membership_events(actor_for_request(request), obj, previous.team_id if previous else None,
                               previous.is_team_lead if previous else False, created=not change)
@@ -184,7 +191,7 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
                     record(actor_for_request(request), obj, 'ACTIVATE' if obj.is_active else 'DEACTIVATE')
                 changes = {
                     field: {'before': getattr(previous, field), 'after': getattr(obj, field)}
-                    for field in ('email', 'first_name', 'last_name', 'is_staff', 'is_superuser', 'is_blocked')
+                    for field in ('email', 'first_name', 'last_name', 'is_staff', 'is_superuser')
                     if getattr(previous, field) != getattr(obj, field)
                 }
                 if not is_staff_profile and previous.is_active != obj.is_active:
@@ -259,7 +266,13 @@ class StaffMembershipAdmin(AccountAdmin):
         )
 
     def get_readonly_fields(self, request, obj=None):
-        return ('email', 'first_name', 'last_name', 'team_history', 'is_blocked')
+        fields = ('email', 'first_name', 'last_name', 'team_history')
+        if obj and not can_manage_membership(request.user, obj, request.user.team):
+            fields += ('team',)
+        return self.blocking_readonly_fields(request, obj, fields)
+
+    def has_change_permission(self, request, obj=None):
+        return super().has_change_permission(request, obj) or self.can_change_blocking(request, obj)
 
     def has_add_permission(self, request):
         return False
@@ -268,7 +281,11 @@ class StaffMembershipAdmin(AccountAdmin):
         return False
 
     def save_model(self, request, obj, form, change):
-        set_membership(actor=request.user, user=obj, team=obj.team)
+        previous = User.objects.select_for_update().get(pk=obj.pk)
+        self.save_blocking(request, obj, previous)
+        if 'team' in form.changed_data:
+            set_membership(actor=request.user, user=obj, team=obj.team)
+        obj.save(update_fields=['is_blocked'])
 
     def get_urls(self):
         # UserAdmin's password route has a global name shared across registrations.
@@ -289,6 +306,12 @@ class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin)
 
     change_form_template = 'admin/accounts/customer_change_form.html'
     readonly_fields = ('is_blocked',)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = () if obj is None or super().has_change_permission(request, obj) else tuple(
+            field for field in self.fields if field != 'is_blocked'
+        )
+        return self.blocking_readonly_fields(request, obj, fields)
 
     def get_urls(self):
         return [path('<int:object_id>/export/',
@@ -345,7 +368,9 @@ class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin)
         )
 
     def has_change_permission(self, request, obj=None):
-        return (obj is None or not obj.is_staff and not obj.is_superuser) and super().has_change_permission(request, obj)
+        return (obj is None or not obj.is_staff and not obj.is_superuser) and (
+            super().has_change_permission(request, obj) or self.can_change_blocking(request, obj)
+        )
 
     def has_delete_permission(self, request, obj=None):
         return (obj is None or not obj.is_staff and not obj.is_superuser) and super().has_delete_permission(request, obj)
@@ -354,13 +379,14 @@ class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin)
         previous = User.objects.select_for_update().get(pk=obj.pk) if change else None
         if previous and (previous.is_staff or previous.is_superuser):
             deny_access(request=request, target=obj.pk, reason='customer_only')
+        self.save_blocking(request, obj, previous)
         if not change:
             obj.set_unusable_password()
         super().save_model(request, obj, form, change)
         if previous:
             changes = {
                 field: {'before': getattr(previous, field), 'after': getattr(obj, field)}
-                for field in self.fields if getattr(previous, field) != getattr(obj, field)
+                for field in self.fields if field != 'is_blocked' and getattr(previous, field) != getattr(obj, field)
             }
             if changes:
                 record(actor_for_request(request), obj, 'UPDATE', changes=changes)

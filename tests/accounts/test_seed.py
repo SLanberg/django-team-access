@@ -13,8 +13,8 @@ class StagingMigrationTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def test_fresh_staging_contains_exactly_the_documented_roster_without_login_passwords(self):
-        """Catches wrong identities, roles, teams, names, extra accounts, or usable default passwords."""
+    def test_fresh_staging_contains_documented_roster_and_login_admin(self):
+        """Catches wrong identities, roles, teams, names, extra accounts, or usable passwords on the original roster."""
         report = self.run_migration_scenario('''
 import json
 from django.core.management import call_command
@@ -31,6 +31,7 @@ print(json.dumps({
 ''')
         self.assertEqual(report['teams'], ['Operations Team', 'Tech Support'])
         self.assertEqual(report['users'], [
+            ['admin@example.com', 'Staging', 'Admin', None, True, False, True, True, True],
             ['angel.face@fightclub.example', 'Angel', 'Face', 'Tech Support', False, False, True, True, False],
             ['lou@fightclub.example', 'Raymond', 'Hessel', 'Operations Team', False, False, True, True, False],
             ['marla.singer@fightclub.example', 'Marla', 'Singer', None, True, False, True, True, False],
@@ -40,6 +41,45 @@ print(json.dumps({
             ['tyler.durden@fightclub.example', 'Tyler', 'Durden', 'Tech Support', False, True, True, True, False],
         ])
 
+
+    def test_staging_admin_can_log_in_and_password_changes_survive_migrate(self):
+        """Catches wrong seed credentials, missing admin access, and password resets on relaunch."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.test import Client
+call_command('migrate', verbosity=0)
+client = Client()
+logged_in = client.login(email='admin@example.com', password='admin')
+response = client.get('/admin/', HTTP_HOST='localhost')
+user = get_user_model().objects.get(email='admin@example.com')
+user.set_password('Changed-by-admin-719!')
+user.save()
+call_command('migrate', verbosity=0)
+user.refresh_from_db()
+print(json.dumps([logged_in, response.status_code, user.is_superuser,
+                  user.check_password('Changed-by-admin-719!'), user.check_password('admin')]))
+''')
+        self.assertEqual(report, [True, 200, True, True, False])
+
+    def test_admin_seed_preserves_existing_matching_account(self):
+        """Catches replacing credentials or duplicating an existing case-insensitive email."""
+        report = self.run_migration_scenario('''
+import json
+from django.core.management import call_command
+from django.contrib.auth import get_user_model
+call_command('migrate', 'accounts', '0014', verbosity=0)
+User = get_user_model()
+user = User.objects.create_user(email='ADMIN@example.com', password='Existing-password-719!',
+                               first_name='Existing', last_name='Person', is_active=False)
+call_command('migrate', verbosity=0)
+user.refresh_from_db()
+print(json.dumps([User.objects.filter(email__iexact='admin@example.com').count(),
+                  user.check_password('Existing-password-719!'), user.first_name,
+                  user.is_active, user.is_superuser]))
+''')
+        self.assertEqual(report, [1, True, 'Existing', False, False])
 
     def test_seed_groups_grant_team_permissions_without_direct_user_assignment(self):
         """Catches missing group links, missing grants, or seeding direct user groups."""
@@ -173,7 +213,7 @@ user.refresh_from_db()
 print(json.dumps([User.objects.count(), user.first_name,
                   user.check_password('Explicitly-chosen-password-719!')]))
 ''')
-        self.assertEqual(report, [7, 'Edited', True])
+        self.assertEqual(report, [8, 'Edited', True])
 
     def test_reversing_seed_and_role_migrations_keeps_existing_accounts_and_teams(self):
         """Catches seed rollback deleting identities that may already have been used."""

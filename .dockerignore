@@ -1,0 +1,13 @@
+.git
+.venv
+.agents
+.codex
+.aws
+.env
+.env.*
+!.env.example
+**/__pycache__
+**/*.py[cod]
+**/*.sqlite3*
+staticfiles
+.DS_Store

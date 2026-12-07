@@ -24,6 +24,10 @@ APP_ENV = os.environ.get('APP_ENV', 'staging')
 if APP_ENV not in {'staging', 'production'}:
     raise ImproperlyConfigured('APP_ENV must be staging or production.')
 
+# Cookies share a host across ports, so give each environment its own names.
+SESSION_COOKIE_NAME = f'{APP_ENV}_sessionid'
+CSRF_COOKIE_NAME = f'{APP_ENV}_csrftoken'
+
 DEBUG = APP_ENV == 'staging'
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
 if not SECRET_KEY:
@@ -54,6 +58,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -90,7 +95,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / f'db.{APP_ENV}.sqlite3',
+        'NAME': Path(os.environ.get('DJANGO_DATA_DIR', BASE_DIR)) / f'db.{APP_ENV}.sqlite3',
     }
 }
 
@@ -130,6 +135,17 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {
+        'BACKEND': (
+            'whitenoise.storage.CompressedManifestStaticFilesStorage'
+            if APP_ENV == 'production'
+            else 'django.contrib.staticfiles.storage.StaticFilesStorage'
+        ),
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field

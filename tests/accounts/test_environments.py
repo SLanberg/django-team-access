@@ -88,4 +88,17 @@ call_command('migrate', verbosity=0)
 print(json.dumps([get_user_model().objects.count(), Team.objects.count()]))
 ''', environment='production', variables={'DJANGO_SECRET_KEY': 'test-only-secret'}, database=database)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), [7, 2])
+        self.assertEqual(json.loads(result.stdout), [8, 2])
+
+    def test_environment_cookies_do_not_overwrite_each_other_on_localhost(self):
+        """Catches login or CSRF cookies colliding when both environments share a host."""
+        cookies = {}
+        for environment in ('production', 'staging'):
+            result = run_django("""
+import json
+from django.conf import settings
+print(json.dumps([settings.SESSION_COOKIE_NAME, settings.CSRF_COOKIE_NAME]))
+""", environment=environment, variables={'DJANGO_SECRET_KEY': 'test-only-secret'})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            cookies[environment] = json.loads(result.stdout)
+        self.assertTrue(set(cookies['production']).isdisjoint(cookies['staging']))

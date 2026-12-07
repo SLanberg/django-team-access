@@ -1,0 +1,38 @@
+x-app: &app
+    build: .
+    ports:
+      - "127.0.0.1:${PRODUCTION_PORT:-4242}:8000"
+    environment:
+      APP_ENV: production
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      DJANGO_DATA_DIR: /data
+    volumes:
+      - app_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+services:
+  production:
+    <<: *app
+  staging:
+    <<: *app
+    ports:
+      - "127.0.0.1:${STAGING_PORT:-4343}:8000"
+    environment:
+      APP_ENV: staging
+      DJANGO_SECRET_KEY: ${STAGING_SECRET_KEY:?Set STAGING_SECRET_KEY in .env}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      DJANGO_DATA_DIR: /data
+    volumes:
+      - staging_data:/data
+
+volumes:
+  # Retain the original production volume across the service rename.
+  app_data:
+  staging_data:

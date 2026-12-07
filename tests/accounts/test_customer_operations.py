@@ -142,8 +142,8 @@ class CustomerOperationTests(TestCase):
             self.assertEqual(self.client.post(self.url(operation)).status_code, 403)
         self.assertFalse(LogEntry.objects.exists())
 
-    def test_editor_cannot_unblock_via_ordinary_form_even_with_command_permission(self):
-        """Catches a form bypass that skips the explicit unblock command and audit."""
+    def test_editor_can_unblock_on_save_with_unblock_permission(self):
+        """Catches an authorized checkbox save being ignored or missing its audit event."""
         User.objects.filter(pk=self.customer.pk).update(is_blocked=True)
         self.grant('change_customer', 'unblock_customer')
         response = self.client.post(reverse('admin:accounts_customer_change', args=[self.customer.pk]), {
@@ -152,13 +152,14 @@ class CustomerOperationTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.customer.refresh_from_db()
-        self.assertTrue(self.customer.is_blocked)
-        self.assertFalse(LogEntry.objects.exists())
+        self.assertFalse(self.customer.is_blocked)
+        self.assertEqual(LogEntry.objects.get().action, 'UNBLOCK')
 
     def test_customer_page_offers_only_authorized_commands(self):
         """Catches broken command forms or exposing sibling operations in the UI."""
         self.grant('view_customer', 'block_customer', 'export_customer')
         response = self.client.get(reverse('admin:accounts_customer_change', args=[self.customer.pk]))
-        self.assertContains(response, self.url('block'))
+        self.assertContains(response, 'type="checkbox" name="is_blocked"')
+        self.assertNotContains(response, self.url('block'))
         self.assertContains(response, self.url('export'))
         self.assertNotContains(response, self.url('unblock'))

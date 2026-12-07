@@ -90,8 +90,8 @@ class AdminBrowserTests(StaticLiveServerTestCase):
             finally:
                 browser.close()
 
-    def test_account_block_buttons_work_for_staff_leads_and_superusers(self):
-        """Catches buttons rendered without working POST forms in the back office."""
+    def test_account_block_checkboxes_save_for_staff_leads_and_superusers(self):
+        """Catches checkbox changes that fail to persist through Save in the back office."""
         from django.contrib.auth.models import Group, Permission
         from teams.models import Team
         from tests.helpers import create_account
@@ -125,14 +125,16 @@ class AdminBrowserTests(StaticLiveServerTestCase):
                     expect(page).to_have_url(self.live_server_url + '/admin/')
                     detail = f'{self.live_server_url}/admin/accounts/{section}/{target.pk}/change/'
                     page.goto(detail)
-                    page.get_by_role('button', name='Block account', exact=True).click()
+                    page.get_by_role('checkbox', name='Is blocked', exact=True).check()
+                    page.locator('input[name="_save"]').click()
                     expect(page).to_have_url(f'{self.live_server_url}/admin/accounts/{section}/')
                     page.goto(detail)
-                    expect(page.get_by_role('button', name='Unblock account', exact=True)).to_be_visible()
-                    page.get_by_role('button', name='Unblock account', exact=True).click()
+                    expect(page.get_by_role('checkbox', name='Is blocked', exact=True)).to_be_checked()
+                    page.get_by_role('checkbox', name='Is blocked', exact=True).uncheck()
+                    page.locator('input[name="_save"]').click()
                     expect(page).to_have_url(f'{self.live_server_url}/admin/accounts/{section}/')
                     page.goto(detail)
-                    expect(page.get_by_role('button', name='Block account', exact=True)).to_be_visible()
+                    expect(page.get_by_role('checkbox', name='Is blocked', exact=True)).not_to_be_checked()
                     context.close()
             finally:
                 browser.close()
