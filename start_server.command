@@ -19,6 +19,27 @@ if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR+x}" ]; then
     RED=$'\033[1;31m'
     RESET=$'\033[0m'
 fi
+# Print the text banner before the startup heading.
+while IFS= read -r banner_line; do
+    if [ -n "$RESET" ]; then
+        printf '%b\n' "$banner_line"
+    else
+        printf '%s\n' "$banner_line" | sed 's/\\033\[[0-9;]*m//g'
+    fi
+done <<'TORO_BANNER'
+\033[0;37m \033[0;32m▄▄▀▀▀████\033[0;92;42m░░▒▓\033[0;92m▄\033[0;37m    \033[0;32m▄█▀▀██\033[0;92;42m▒▓\033[0;92m▄▄\033[0;37m           \033[0;32m▄▄\033[0;92m▄▄▄\033[0;37m         \033[0;32m▄█▀▀██\033[0;92;42m▒▓\033[0;92m▄▄\033[0;37m    \033[0m
+\033[0;32m▀\033[0;37m       \033[0;97m▄\033[0;37m \033[0;32m███\033[0;92;42m▒▓\033[0;92m▌\033[0;37m \033[0;32m▄▀\033[0;37m  \033[0;97m▄\033[0;37m   \033[0;32m▀\033[0;92;42m░▒▓▓\033[0;92m▄\033[0;37m     \033[0;32m▄▄███\033[0;92;42m░░▒▒▓▓\033[0;92m▄\033[0;37m    \033[0;32m▄▀\033[0;37m  \033[0;97m▄\033[0;37m   \033[0;32m▀\033[0;92;42m░▒▓▓\033[0;92m▄\033[0;37m  \033[0m
+\033[0;37m       \033[0;97m▐\033[0;97;47m▒▓\033[0;37m \033[0;32m▀██\033[0;92;42m▒▓\033[0;37m  ▄\033[0;97;47m▒▓\033[0;37m      \033[0;32m█\033[0;92;42m▒▓▓\033[0;92m▄\033[0;37m  \033[0;32m▄▀▀\033[0;37m \033[0;97m▄\033[0;37m   \033[0;32m▀\033[0;32;42m \033[0;92;42m░▒▓▓\033[0;92m▌\033[0;37m    ▄\033[0;97;47m▒▓\033[0;37m      \033[0;32m█\033[0;92;42m▒▓▓\033[0;92m▄\033[0;37m \033[0m
+\033[0;37m       ▐\033[0;97;47m░░\033[0;37m   \033[0;92;42m░ \033[0;37m  ▐\033[0;97;47m░░\033[0;37m▌      \033[0;32m▐\033[0;92;42m░░▒▓\033[0;37m   \033[0;32m▀\033[0;37m \033[0;97m▐\033[0;97;47m▓▓\033[0;37m   \033[0;32m▐█\033[0;92;42m░▒▓\033[0;37m    ▐\033[0;97;47m░░\033[0;37m▌      \033[0;32m▐\033[0;92;42m░░▒▓\033[0;37m \033[0m
+\033[0;37m       ▐\033[0;90;47m░░\033[0;37m  \033[0;32m▀\033[0;37m    ▐\033[0;90;47m░░\033[0;37m        \033[0;32m██\033[0;92;42m░▒\033[0;92m▌\033[0;37m    ▐\033[0;97;47m▒\033[0;90;47m░\033[0;37m  \033[0;32m▄█\033[0;92;42m░▒\033[0;32m▀\033[0;37m     ▐\033[0;90;47m░░\033[0;37m        \033[0;32m██\033[0;92;42m░▒\033[0;92m▌\033[0m
+\033[0;37m        \033[0;90;47m▒\033[0;37m▌        \033[0;90;47m▒\033[0;37m▌        \033[0;32m███\033[0;92;42m░\033[0;32m▌\033[0;37m     \033[0;90;47m░\033[0;37m▌\033[0;32m▄▀▀▀▄▄\033[0;92m▄\033[0;32m▄\033[0;37m     \033[0;90;47m▒\033[0;37m▌        \033[0;32m███\033[0;92;42m░\033[0;32m▌\033[0m
+\033[0;37m        \033[0;90;47m▓\033[0;37m▌        \033[0;90m▐\033[0;90;47m▓\033[0;37m▌      \033[0;32m▐██\033[0;92;42m░\033[0;32m█▌\033[0;37m     \033[0;90;47m▓\033[0;37m▌   \033[0;32m▀▀█\033[0;92;42m░▒▓\033[0;92m▄\033[0;37m   \033[0;90m▐\033[0;90;47m▓\033[0;37m▌      \033[0;32m▐██\033[0;92;42m░\033[0;32m█▌\033[0m
+\033[0;37m        \033[0;90m█\033[0;37m          \033[0;90m▐█\033[0;37m      \033[0;32m██\033[0;92;42m░\033[0;32m██\033[0;37m      \033[0;90m█\033[0;37m      \033[0;32m▐█\033[0;92;42m░▒▓\033[0;92m▌\033[0;37m   \033[0;90m▐█\033[0;37m      \033[0;32m██\033[0;92;42m░\033[0;32m██\033[0;37m \033[0m
+\033[0;37m        \033[0;90m▐\033[0;37m         \033[0;32m▄\033[0;37m \033[0;90m▀▀▄\033[0;37m  \033[0;32m▄████\033[0;32;42m \033[0;37m       \033[0;90m▓\033[0;37m      \033[0;32m▐█\033[0;92;42m░▒▓\033[0;92m▌\033[0;37m  \033[0;32m▄\033[0;37m \033[0;90m▀▀▄\033[0;37m  \033[0;32m▄████\033[0;32;42m \033[0;37m  \033[0m
+\033[0;37m                   \033[0;32m▀█▄▄▄████▀▀\033[0;37m        \033[0;90m▐\033[0;37m      \033[0;32m█\033[0;92;42m░▒▓░\033[0;37m    \033[0;32m▀█▄▄▄████▀▀\033[0;37m   \033[0m
+\033[0;37m                     \033[0;32m▀▀▀▀▀\033[0;37m                    \033[0;32m▀▀▀\033[0;37m       \033[0;32m▀▀▀▀▀\033[0;37m       \033[0m
+TORO_BANNER
+unset banner_line
 printf '\n%sBuilt by @Slanberg%s\nLocal environments\n\n' "$BOLD" "$RESET"
 
 STEP_TIMEOUT=${STEP_TIMEOUT:-300}
@@ -29,6 +50,7 @@ LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/local-boot.XXXXXX")
 LAUNCH_LOG="$LOG_DIR/setup.log"
 : > "$LAUNCH_LOG"
 TASK_PID=''
+COMPOSE=()
 # Track descendants without enabling Bash job control in the terminal.
 collect_children() {
     local child
@@ -56,10 +78,26 @@ stop_task() {
 trap stop_task EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+management_help() {
+    printf '\nRun these commands from: %s\n' "$PWD"
+    printf 'Status      %s ps\nFollow      %s logs -f\n' "${COMPOSE[*]}" "${COMPOSE[*]}"
+    printf 'Stop        %s stop\n' "${COMPOSE[*]}"
+    printf 'Remove      %s down --remove-orphans (preserves database volumes)\n' "${COMPOSE[*]}"
+    printf 'Start again ./start_server.command'
+    if [ "${#SERVICES[@]}" -eq 1 ]; then printf ' --staging'; fi
+    printf '\nRebuild     Stop and remove containers, then run Start again.\n'
+}
+
 on_error() {
     trap - ERR
     printf '\n%sStartup failed%s\n\n' "$RED" "$RESET"
     cat "$LAUNCH_LOG"
+    if [ "${#COMPOSE[@]}" -gt 0 ]; then
+        management_help
+        printf '\nCheck port owners: docker ps --format "table {{.ID}}\t{{.Names}}\t{{.Ports}}"\n'
+        printf 'If another container owns the port, inspect it before using docker stop <container-id>.\n'
+        printf 'Or set unused PRODUCTION_PORT and STAGING_PORT values in .env.\n'
+    fi
     printf '\nLogs        %s\n' "$LOG_DIR"
     if [ -t 0 ]; then read -r -p 'Press Enter to close. ' || true; fi
     exit 1
@@ -155,11 +193,32 @@ build_images() { "${COMPOSE[@]}" build "${SERVICES[@]}"; }
 initialize_staging() { "${COMPOSE[@]}" run --rm staging python manage.py setup_staging; }
 launch_apps() { "${COMPOSE[@]}" up -d --remove-orphans --wait --wait-timeout "$STEP_TIMEOUT" "${SERVICES[@]}"; }
 
+already_running() {
+    local service id state
+    for service in "${SERVICES[@]}"; do
+        # An internal healthcheck can pass even after Docker loses networking.
+        # Require an active published port before taking the already-running path.
+        local address
+        address=$("${COMPOSE[@]}" port "$service" 8000 2>/dev/null) || return 1
+        [ -n "$address" ] || return 1
+        for service in "$service" "${service}_db"; do
+            id=$("${COMPOSE[@]}" ps -q "$service") || return 1
+            [ -n "$id" ] || return 1
+            state=$(docker inspect --format '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id") || return 1
+            [ "$state" = running:healthy ] || return 1
+        done
+    done
+}
+
 # Add or reorder stages here; numbering and the total are automatic.
 STEPS=(wait_for_engine prepare_config build_images initialize_staging launch_apps)
 TITLES=('Docker engine' 'Configuration' 'Build images' 'Prepare staging demo' 'Start applications')
 for ((i = 0; i < ${#STEPS[@]}; i++)); do
     run_step "$((i + 1))" "${TITLES[i]}" "${STEPS[i]}"
+    if [ "$i" -eq 1 ] && already_running; then
+        printf '\nAlready running; skipping build, demo setup, and recreation.\n'
+        break
+    fi
 done
 
 printf '\n%sReady%s\n\n' "$BOLD" "$RESET"
@@ -182,7 +241,7 @@ for service in "${SERVICES[@]}"; do
     done
 done
 printf '\nLogs        %s\n' "$LOG_DIR"
-printf 'Follow      %s logs -f\nStop        %s stop\n' "${COMPOSE[*]}" "${COMPOSE[*]}"
+management_help
 printf 'Admin       %s exec production python manage.py createsuperuser\n' "${COMPOSE[*]}"
 printf 'Staging     %s exec staging python manage.py changepassword admin@example.com\n' "${COMPOSE[*]}"
 printf '\nApplications keep running after this window closes.\n'

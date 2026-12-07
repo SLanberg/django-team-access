@@ -270,6 +270,12 @@ Double-clicking `start_server.command`, or running it without arguments, starts
 both environments and also prepares fresh staging. Initialize production manually
 before using that mode. The launcher preserves configuration and existing data.
 It does not import local SQLite files. Containers keep running after it closes.
+If the selected apps and their databases are already running and healthy, rerunning
+the launcher shows their URLs and management commands without rebuilding or seeding.
+To rebuild, run `docker compose down --remove-orphans` from this directory, then
+run the launcher again. This preserves database volumes. Use `docker compose stop`
+to stop containers without removing them. If a port is occupied by another container,
+use `docker ps` to identify it, or change `PRODUCTION_PORT` / `STAGING_PORT` in `.env`.
 
 ### Start Docker manually
 

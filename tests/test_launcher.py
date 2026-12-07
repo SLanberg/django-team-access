@@ -8,7 +8,7 @@ import unittest
 
 
 class LauncherTests(unittest.TestCase):
-    def run_launcher(self, *, ready=False, start_fails=False, setup_fails=False, arguments=()):
+    def run_launcher(self, *, ready=False, start_fails=False, setup_fails=False, running=False, arguments=()):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             launcher = Path(__file__).resolve().parents[1] / "start_server.command"
@@ -24,6 +24,9 @@ case "$*" in
   "context use colima") exit 0 ;;
   "compose run --rm staging python manage.py setup_staging")
     if [ "$SETUP_FAILS" = 1 ]; then echo "Staging setup failed"; exit 1; fi ;;
+  "compose ps -q "*)
+    if [ "$APPS_RUNNING" = 1 ]; then echo container-id; fi ;;
+  "inspect "*) echo running:healthy ;;
   "compose port production 8000") echo 127.0.0.1:4242 ;;
   "compose port staging 8000") echo 127.0.0.1:4343 ;;
   "compose "*) exit 0 ;;
@@ -41,7 +44,8 @@ esac
                 ["/bin/bash", str(root / "start_server.command"), *arguments],
                 env={**os.environ, "PATH": f"{root}:/usr/bin:/bin",
                      "CALLS": str(root / "calls"), "ENGINE_READY": str(root / "ready"),
-                     "SETUP_FAILS": "1" if setup_fails else "0"},
+                     "SETUP_FAILS": "1" if setup_fails else "0",
+                     "APPS_RUNNING": "1" if running else "0"},
                 capture_output=True, text=True, timeout=10,
             )
             return result, (root / "calls").read_text().splitlines()
@@ -84,3 +88,14 @@ esac
         self.assertIn("docker compose run --rm staging python manage.py setup_staging", calls)
         self.assertFalse(any("production" in call for call in calls))
         self.assertIn("http://127.0.0.1:4343/admin/", result.stdout)
+
+    def test_running_environments_show_links_and_management_without_recreating(self):
+        """Catches rebuilding or reseeding an already healthy environment on rerun."""
+        result, calls = self.run_launcher(ready=True, running=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Already running", result.stdout)
+        self.assertIn("http://127.0.0.1:4242/admin/", result.stdout)
+        self.assertIn("http://127.0.0.1:4343/admin/", result.stdout)
+        self.assertIn("docker compose down", result.stdout)
+        self.assertIn("./start_server.command", result.stdout)
+        self.assertFalse(any(call.startswith(("docker compose build", "docker compose run", "docker compose up")) for call in calls))
