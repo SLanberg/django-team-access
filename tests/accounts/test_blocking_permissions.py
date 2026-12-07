@@ -40,6 +40,7 @@ class BlockingPermissionTests(BlockingSetup, TestCase):
 
     def test_lead_can_block_customer_and_ordinary_staff(self):
         """Catches permitted lead block requests failing to change state or record the actor."""
+        User.objects.filter(pk=self.staff.pk).update(team=self.team)
         self.grant('block_customer', 'block_staffmembership')
         self.client.force_login(self.lead)
         for target, section in ((self.customer, 'customer'), (self.staff, 'staffmembership'),):
@@ -57,6 +58,7 @@ class BlockingPermissionTests(BlockingSetup, TestCase):
 
     def test_lead_can_unblock_customer_and_ordinary_staff(self):
         """Catches permitted lead unblock requests failing to change state or record the actor."""
+        User.objects.filter(pk=self.staff.pk).update(team=self.team)
         self.grant('unblock_customer', 'unblock_staffmembership')
         self.client.force_login(self.lead)
         for target, section in ((self.customer, 'customer'), (self.staff, 'staffmembership'),):

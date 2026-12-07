@@ -1,4 +1,8 @@
-"""Object reads are recorded; navigation and audit browsing stay silent."""
+"""Object and list reads are recorded; audit browsing stays silent."""
+import io
+import json
+
+from django.core.management import call_command
 from auditlog.models import LogEntry
 from django.test import TestCase
 from django.urls import reverse
@@ -7,8 +11,8 @@ from teams.services import set_membership
 
 
 class ReadHistoryTests(AuditAdminSetup, TestCase):
-    def test_staff_profile_views_are_logged_but_other_reads_are_not(self):
-        """Catches blanket GET logging, missing VIEW, and history access generating entries."""
+    def test_staff_profile_and_list_views_are_logged_but_audit_navigation_is_not(self):
+        """Catches missing read events and history access generating recursive entries."""
         profile = reverse('admin:accounts_user_change', args=[self.member.pk])
         for _ in range(2):
             self.assertEqual(self.client.get(profile).status_code, 200)
@@ -17,7 +21,7 @@ class ReadHistoryTests(AuditAdminSetup, TestCase):
                     reverse('admin:accounts_user_history', args=[self.member.pk]),
                     reverse('admin:accounts_user_add')):
             self.assertEqual(self.client.get(url).status_code, 200)
-        self.assertEqual(self.events(), ['VIEW', 'VIEW'])
+        self.assertEqual(self.events(), ['VIEW', 'VIEW', 'LIST_VIEW'])
 
     def test_lead_can_view_a_staff_profile_with_one_view_entry(self):
         """Catches read logging being restricted to superusers instead of authorized viewers."""
@@ -70,8 +74,8 @@ class ReadHistoryTests(AuditAdminSetup, TestCase):
             self.assertEqual(LogEntry.objects.count(), before)
         self.assertEqual(self.events(), ['VIEW'] * 3)
 
-    def test_changelists_search_filters_and_pagination_are_unlogged(self):
-        """Catches recording list traffic as object VIEW events."""
+    def test_changelists_search_filters_and_pagination_record_one_event_per_request(self):
+        """Catches missing list events, per-result duplication, and recursive audit logging."""
         for route in ('teams_team', 'auth_group', 'accounts_user', 'auditlog_logentry'):
             url = reverse(f'admin:{route}_changelist')
             for params in ({}, {'q': 'Support'}, {'p': '0'}, {'o': '1'}):
@@ -79,7 +83,7 @@ class ReadHistoryTests(AuditAdminSetup, TestCase):
                     self.assertEqual(self.client.get(url, params).status_code, 200)
         self.assertEqual(self.client.get(reverse('admin:accounts_user_changelist'),
                                          {'is_staff__exact': '1'}).status_code, 200)
-        self.assertEqual(self.events(), [])
+        self.assertEqual(self.events(), ['LIST_VIEW'] * 13)
 
     def test_lead_team_detail_reads_record_one_view(self):
         """Catches authorized team reads being omitted for non-superusers."""
@@ -90,3 +94,46 @@ class ReadHistoryTests(AuditAdminSetup, TestCase):
         self.assertEqual(entry.actor_id, self.lead.pk)
         self.assertEqual(entry.object_type, 'teams.team')
         self.assertEqual(entry.object_id, str(self.team.pk))
+
+    def test_search_and_filter_event_keeps_metadata_without_sensitive_values(self):
+        """Catches raw search/filter values leaking into logs or losing actor snapshots."""
+        self.admin.team = self.team
+        self.admin.save(update_fields=['team'])
+        response = self.client.get(reverse('admin:accounts_user_changelist'), {
+            'q': self.member.email, 'is_staff__exact': '1',
+        })
+        self.assertEqual(response.status_code, 200)
+        entry = LogEntry.objects.get()
+        self.assertEqual(entry.action, 'LIST_VIEW')
+        self.assertIsNone(entry.object_id)
+        self.assertEqual(entry.actor_id, self.admin.pk)
+        self.assertEqual(entry.user_email, self.admin.email)
+        self.assertEqual(entry.team_name, 'Support')
+        self.assertEqual(entry.changes, {
+            'object_type': 'accounts.user', 'search_used': True,
+            'filter_names': ['is_staff__exact'], 'rows_displayed': 1,
+        })
+        self.assertNotIn(self.member.email, str(entry.changes))
+        self.assertNotIn(self.member.email, entry.object_repr)
+        self.team.name = 'Renamed'
+        self.team.save(update_fields=['name'])
+        entry.refresh_from_db()
+        self.assertEqual(entry.team_name, 'Support')
+
+    def test_denied_list_request_creates_no_success_event(self):
+        """Catches recording successful reads when a user never received the list."""
+        self.client.force_login(self.member)
+        response = self.client.get(reverse('admin:accounts_customer_changelist'))
+        self.assertIn(response.status_code, (302, 403))
+        self.assertFalse(LogEntry.objects.exists())
+
+    def test_list_event_appears_in_staff_export_but_not_object_history(self):
+        """Catches resource-level reads disappearing from exports or polluting object history."""
+        self.client.get(reverse('admin:accounts_user_changelist'))
+        output = io.StringIO()
+        call_command('export_staff_activity', email=self.admin.email, stdout=output)
+        self.assertEqual([row['action'] for row in json.loads(output.getvalue())], ['LIST_VIEW'])
+        output = io.StringIO()
+        call_command('export_object_history', object_type='accounts.user',
+                     object_id=str(self.member.pk), stdout=output)
+        self.assertEqual(json.loads(output.getvalue()), [])

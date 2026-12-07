@@ -14,13 +14,13 @@ class LeadAdminTests(TeamSetup, TestCase):
     def setUp(self):
         self.client.login(email='LEAD@example.com', password=PASSWORD)
 
-    def test_lead_only_sees_own_staff_and_available_staff_in_account_list(self):
-        """Catches exposing other teams, customers, or administrators in the account list."""
+    def test_lead_sees_all_staff_but_not_customers_or_administrators(self):
+        """Catches hiding other teams or exposing customers and administrators in the staff directory."""
         response = self.client.get(reverse('admin:accounts_staffmembership_changelist'))
         self.assertEqual(response.status_code, 200)
-        for email in ('member@example.com', 'available@example.com', 'second-lead@example.com'):
+        for email in ('member@example.com', 'available@example.com', 'second-lead@example.com', 'outsider@example.com'):
             self.assertContains(response, email)
-        for email in ('outsider@example.com', 'customer@example.com', 'team-admin@example.com'):
+        for email in ('customer@example.com', 'team-admin@example.com'):
             self.assertNotContains(response, email)
 
     def test_lead_can_assign_and_remove_staff_through_admin(self):
@@ -115,7 +115,7 @@ class LeadAdminTests(TeamSetup, TestCase):
                     self.assertEqual(self.client.post(url, {'name': 'Escalated'}).status_code, 403)
                 response = self.client.get(reverse('admin:teams_team_changelist'))
                 self.assertContains(response, 'Support')
-                self.assertNotContains(response, 'Sales')
+                self.assertContains(response, 'Sales')
                 response = self.client.post(reverse('admin:teams_team_change', args=[self.sales.pk]),
                                             {'name': 'Stolen', '_save': 'Save'})
                 self.assertIn(response.status_code, (302, 403, 404))

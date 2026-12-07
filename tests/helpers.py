@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import uuid
 from contextlib import contextmanager
 
@@ -39,12 +38,7 @@ def run_django(code, *, environment='staging', variables=None, database=None):
     setup = ''
     if database is not None:
         env.update(database)
-        setup = 'import django\n'
-        if database['DJANGO_DB_ENGINE'] == 'sqlite':
-            sqlite_file = str(Path(database['DJANGO_DATA_DIR']) / 'scenario.sqlite3')
-            setup += ('from django.conf import settings\n'
-                      f'settings.DATABASES["default"]["NAME"] = {sqlite_file!r}\n')
-        setup += 'django.setup()\n'
+        setup = 'import django\ndjango.setup()\n'
     return subprocess.run(
         [sys.executable, '-c', setup + code], cwd=PROJECT, env=env,
         capture_output=True, text=True, timeout=60,
@@ -52,17 +46,9 @@ def run_django(code, *, environment='staging', variables=None, database=None):
 
 
 @contextmanager
-def temporary_database(*, engine=None):
-    """Use the selected backend, with an isolated database for each scenario."""
+def temporary_database():
+    """Create an isolated PostgreSQL database for each scenario."""
     from django.db import connection
-
-    engine = engine or connection.vendor
-    if engine == 'sqlite':
-        with tempfile.TemporaryDirectory() as directory:
-            yield {'DJANGO_DB_ENGINE': 'sqlite', 'DJANGO_DATA_DIR': directory}
-        return
-    if engine != 'postgresql':
-        raise ValueError(f'Unsupported scenario database: {engine}')
 
     from psycopg import sql
     name = 'test_scenario_' + uuid.uuid4().hex

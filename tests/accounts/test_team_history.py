@@ -72,15 +72,15 @@ class TeamHistoryTests(TestCase):
         self.assertIsNone(row.team_id)
         self.assertFalse(row.is_lead)
 
-    def test_lead_can_expand_history_only_for_accessible_profiles(self):
-        """Catches exposing another team's profile or hiding history in the lead form."""
+    def test_lead_can_expand_history_for_staff_across_teams(self):
+        """Catches restricting directory history to the lead's own team or allowing anonymous access."""
         self.save_profile(team=self.support.pk)
         self.client.force_login(self.lead)
         self.url = reverse('admin:accounts_staffmembership_change', args=[self.member.pk])
         self.assertContains(self.client.get(self.url), '<summary>Team history</summary>', html=True)
         outsider = create_account('outsider@example.com', is_staff=True, team=self.sales)
-        denied = self.client.get(reverse('admin:accounts_staffmembership_change', args=[outsider.pk]))
-        self.assertNotContains(denied, 'Team history', status_code=302)
+        response = self.client.get(reverse('admin:accounts_staffmembership_change', args=[outsider.pk]))
+        self.assertContains(response, '<summary>Team history</summary>', html=True)
         self.client.logout()
         self.assertEqual(self.client.get(self.url).status_code, 302)
 

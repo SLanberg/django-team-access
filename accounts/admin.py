@@ -7,7 +7,7 @@ from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.urls import path, reverse
 from django.views.decorators.http import require_POST
 
-from teams.permissions import can_manage_membership, has_active_team
+from teams.permissions import can_manage_membership, can_view_staff_directory, has_active_team
 from teams.services import set_membership
 from teams.audit import ExplicitLogAdminMixin, actor_for_request, membership_events, record
 from .blocking import can_set_blocked
@@ -236,27 +236,48 @@ class SuperuserAccountAdmin(AccountAdmin):
         return queryset if request.user.is_superuser else queryset.none()
 
 
+class StaffDirectoryScope(admin.SimpleListFilter):
+    title = 'Staff view'
+    parameter_name = 'scope'
+
+    def lookups(self, request, model_admin):
+        return [('mine', 'My Team')]
+
+    def queryset(self, request, queryset):
+        if self.value() == 'mine':
+            return queryset.filter(team_id=request.user.team_id) if request.user.team_id else queryset.none()
+        return queryset
+
+
 @admin.register(StaffMembership)
 class StaffMembershipAdmin(AccountAdmin):
     """Role-scoped membership commands; no identity or credential editing."""
     list_display = ('email', 'first_name', 'last_name', 'team', 'is_team_lead', 'is_blocked')
     actions = None
+    change_list_template = 'admin/accounts/staffmembership/change_list.html'
 
-    def _can_operate_staff(self, request):
-        return self._is_lead(request) and any(
-            request.user.has_perm(f'accounts.{operation}_staffmembership')
-            for operation in ('block', 'unblock')
-        )
+    def has_module_permission(self, request):
+        return can_view_staff_directory(request.user)
 
     def has_view_permission(self, request, obj=None):
-        return super().has_view_permission(request, obj) or (
-            self._can_operate_staff(request) and (obj is None or obj.is_staff and not obj.is_superuser)
+        return can_view_staff_directory(request.user) and (
+            obj is None or obj.is_staff and (request.user.is_superuser or not obj.is_superuser)
         )
 
     def get_queryset(self, request):
-        if self._can_operate_staff(request):
-            return StaffMembership.objects.filter(is_staff=True, is_superuser=False).select_related('team')
-        return super().get_queryset(request).filter(is_staff=True)
+        queryset = StaffMembership.objects.filter(is_staff=True).select_related('team')
+        if not can_view_staff_directory(request.user):
+            return queryset.none()
+        return queryset if request.user.is_superuser else queryset.filter(is_superuser=False)
+
+    def get_list_filter(self, request):
+        return (StaffDirectoryScope,)
+
+    def changelist_view(self, request, extra_context=None):
+        return super().changelist_view(request, extra_context={
+            **(extra_context or {}),
+            'title': 'My Team' if request.GET.get('scope') == 'mine' else 'All Staff',
+        })
 
     def get_fieldsets(self, request, obj=None):
         return (

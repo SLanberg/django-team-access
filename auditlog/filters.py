@@ -15,7 +15,7 @@ ACTIONS = {
 }
 CATEGORIES = {'accounts.user': 'People', 'teams.team': 'Teams',
               'auth.group': 'Permission groups', 'auditlog.logentry': 'Activity entries'}
-PARAMETERS = ['staff_email', 'action', 'date_range', 'start_date', 'end_date',
+PARAMETERS = ['staff_email', 'action', 'exclude_action', 'date_range', 'start_date', 'end_date',
               'team_name', 'object_type', 'log_id',
               'created_at__gte', 'created_at__lt', 'team_name__exact', 'team_name__isnull']
 DATE_CHOICES = [('', 'Any time'), ('today', 'Today'), ('week', 'Last 7 days'),
@@ -61,6 +61,8 @@ class ActivityFilters(admin.ListFilter):
             if values.get(param):
                 value = values[param] == 'True' if param == 'team_name__isnull' else values[param]
                 queryset = queryset.filter(**{lookup: value})
+        if values.get('exclude_action'):
+            queryset = queryset.exclude(action=values['exclude_action'])
         log_id = values.get('log_id', '').strip()
         if log_id:
             if not log_id.isascii() or not log_id.isdecimal() or len(log_id) > 19 or not 0 < int(log_id) <= 9223372036854775807:
@@ -92,6 +94,8 @@ def filter_context(request):
         chip('Person: ' + dict(people).get(values['staff_email'], values['staff_email']), ['staff_email'])
     if values['action']:
         chip('Action: ' + ACTIONS.get(values['action'], values['action']), ['action'])
+    if values['exclude_action']:
+        chip('Exclude action: ' + dict(actions).get(values['exclude_action'], values['exclude_action']), ['exclude_action'])
     if values['date_range'] or values['created_at__gte'] or values['created_at__lt']:
         label = dict(DATE_CHOICES).get(values['date_range'], 'Custom range')
         if label == 'Custom range':

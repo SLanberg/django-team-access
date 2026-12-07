@@ -28,10 +28,14 @@ services:
     <<: *app
   staging:
     <<: *app
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - .:/app:ro
     ports:
       - "127.0.0.1:${STAGING_PORT:-4343}:8000"
     environment:
       APP_ENV: staging
+      DJANGO_BROWSER_RELOAD: "1"
       DJANGO_SECRET_KEY: ${STAGING_SECRET_KEY:?Set STAGING_SECRET_KEY in .env}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
       POSTGRES_DB: slanberg_staging
@@ -76,8 +80,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  # Retain legacy SQLite volumes for manual export and rollback.
-  app_data:
-  staging_data:
   production_postgres:
   staging_postgres:

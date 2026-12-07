@@ -19,6 +19,22 @@ class FailedActionHistoryTests(AuditAdminSetup, TestCase):
                 self.client.get(reverse('admin:accounts_user_change', args=[self.member.pk]))
         self.assertEqual(self.events(), [])
 
+    def test_failed_list_render_does_not_record_a_successful_list_view(self):
+        """Catches list success being recorded before the page can render."""
+        with patch('django.template.response.TemplateResponse.render',
+                   side_effect=RuntimeError('Cannot render list')):
+            with self.assertRaises(RuntimeError):
+                self.client.get(reverse('admin:accounts_user_changelist'))
+        self.assertEqual(self.events(), [])
+
+    def test_list_audit_failure_does_not_return_an_unrecorded_success(self):
+        """Catches swallowing audit storage failures and serving an unrecorded list."""
+        with patch('teams.audit.LogEntry.objects.create',
+                   side_effect=RuntimeError('Cannot store list event')):
+            with self.assertRaises(RuntimeError):
+                self.client.get(reverse('admin:accounts_user_changelist'))
+        self.assertEqual(self.events(), [])
+
     def test_failed_or_denied_requests_do_not_log(self):
         """Catches attempted edits and unsuccessful reads being mistaken for completed actions."""
         self.assertEqual(self.save_team(name='').status_code, 200)

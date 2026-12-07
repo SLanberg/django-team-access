@@ -3,9 +3,11 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import GroupAdmin
 from django.contrib.auth.models import Group
 from django.db.models import Prefetch
+from django.urls import reverse
+from django.utils.html import format_html_join
 
 from .models import Team
-from .permissions import has_active_team
+from .permissions import can_view_staff_directory
 from .audit import ExplicitLogAdminMixin, actor_for_request, record
 
 
@@ -16,6 +18,17 @@ class TeamAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
     list_display = ('id', 'name', 'team_leads', 'is_active')
     search_fields = ('name',)
     filter_horizontal = ('groups',)
+    readonly_fields = ('team_members',)
+
+    @admin.display(description='Team members')
+    def team_members(self, obj):
+        if not obj or not obj.pk:
+            return None
+        return format_html_join(
+            '', '<div><a href="{}">{}</a></div>',
+            ((reverse('admin:accounts_staffmembership_change', args=[member.pk]), member.email)
+             for member in obj.members.filter(is_staff=True, is_superuser=False).order_by('email')),
+        ) or 'No members.'
 
     def save_model(self, request, obj, form, change):
         previous = Team.objects.select_for_update().get(pk=obj.pk) if change else None
@@ -55,7 +68,7 @@ class TeamAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
                 to_attr='admin_team_leads',
             )
         )
-        return queryset if request.user.is_superuser else queryset.filter(pk=request.user.team_id)
+        return queryset
 
     @admin.display(description='Team lead')
     def team_leads(self, obj):
@@ -66,11 +79,7 @@ class TeamAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
     def has_view_permission(self, request, obj=None):
         if request.user.is_superuser:
             return True
-        return bool(
-            request.user.is_staff and has_active_team(request.user)
-            and (request.user.is_team_lead or request.user.has_perm('teams.view_team'))
-            and (obj is None or obj.pk == request.user.team_id)
-        )
+        return can_view_staff_directory(request.user)
 
     def has_module_permission(self, request):
         return self.has_view_permission(request)

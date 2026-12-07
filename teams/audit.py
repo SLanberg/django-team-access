@@ -11,7 +11,7 @@ from auditlog.models import LogEntry
 
 EVENTS = (
     'CREATE', 'UPDATE', 'DEACTIVATE', 'LINK_GROUP', 'UNLINK_GROUP',
-    'ADD_MEMBER', 'REMOVE_MEMBER', 'ASSIGN_LEAD', 'REMOVE_LEAD', 'VIEW', 'ACTIVATE', 'DELETE', 'BLOCK', 'UNBLOCK', 'EXPORT',
+    'LIST_VIEW', 'ADD_MEMBER', 'REMOVE_MEMBER', 'ASSIGN_LEAD', 'REMOVE_LEAD', 'VIEW', 'ACTIVATE', 'DELETE', 'BLOCK', 'UNBLOCK', 'EXPORT',
 )
 
 
@@ -65,6 +65,31 @@ class ExplicitLogAdminMixin:
     """Authorized object history; specialized handlers take precedence over generic events."""
     audit_handles_create = False
     audit_handles_update = False
+
+    @transaction.atomic
+    def changelist_view(self, request, extra_context=None):
+        response = super().changelist_view(request, extra_context=extra_context)
+        if request.method == 'GET' and response.status_code == 200 and self.model is not LogEntry:
+            context = getattr(response, 'context_data', None) or {}
+            changelist = context.get('cl')
+            if changelist is not None:
+                response.render()
+                actor = actor_for_request(request)
+                LogEntry.objects.create(
+                    actor_id=actor.actor_id, user_email=actor.user_email,
+                    team_name=actor.team_name, action='LIST_VIEW', object_id=None,
+                    object_repr=str(self.opts.verbose_name_plural)[:200],
+                    changes={
+                        'object_type': self.opts.concrete_model._meta.label_lower,
+                        'search_used': bool(changelist.query),
+                        'filter_names': sorted({
+                            name for spec in changelist.filter_specs
+                            for name in spec.used_parameters
+                        }),
+                        'rows_displayed': len(changelist.result_list),
+                    },
+                )
+        return response
 
     def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
         # Freeze identity before editing the actor's email, membership, or team name.

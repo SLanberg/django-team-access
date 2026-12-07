@@ -8,8 +8,10 @@ from tests.helpers import BlockingSetup
 
 
 class BlockingEditorTests(BlockingSetup, TestCase):
-    def test_blocking_only_grant_allows_checkbox_save_without_other_edits(self):
-        """Catches immediate changes, missing Save, and unauthorized team/identity edits."""
+    def test_customer_grant_and_own_team_role_allow_blocking_without_identity_edits(self):
+        """Catches immediate changes, missing Save, and unauthorized identity edits."""
+        User.objects.filter(pk=self.other_staff.pk).update(team=self.team)
+        self.other_staff.refresh_from_db()
         self.grant('block_customer', 'unblock_customer', 'block_staffmembership', 'unblock_staffmembership')
         for actor, target, section in ((self.operator, self.customer, 'customer'),
                                        (self.lead, self.other_staff, 'staffmembership')):
@@ -80,12 +82,13 @@ class BlockingEditorTests(BlockingSetup, TestCase):
 
     def test_checkbox_audit_failure_rolls_back_the_save(self):
         """Catches a blocked account being persisted without its audit event."""
+        User.objects.filter(pk=self.other_staff.pk).update(team=self.team)
         self.grant('block_staffmembership')
         self.client.force_login(self.lead)
         page = reverse('admin:accounts_staffmembership_change', args=[self.other_staff.pk])
         with patch('accounts.admin.record', side_effect=RuntimeError('audit unavailable')):
             with self.assertRaisesMessage(RuntimeError, 'audit unavailable'):
-                self.client.post(page, {'is_blocked': 'on', '_save': 'Save'})
+                self.client.post(page, {'team': self.team.pk, 'is_blocked': 'on', '_save': 'Save'})
         self.other_staff.refresh_from_db()
         self.assertFalse(self.other_staff.is_blocked)
         self.assertFalse(LogEntry.objects.exists())

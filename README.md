@@ -34,6 +34,14 @@ Customers cannot belong to teams. Each team has a unique name, a description, an
 | Lead restrictions | The lead cannot edit account details, change team permissions, or take members from another team. |
 | Protected memberships | I also prevent leads from changing their own membership or the membership of another lead or superuser. |
 
+Staff can browse all teams and the All Staff directory. The My Team view filters
+the directory to their own team. Team detail pages list members and link to their
+membership pages. Leads can assign unassigned staff to their own active team.
+Leads of active teams can block and unblock ordinary staff in their own team without
+additional group grants. Leads cannot block or change staff belonging to another
+team, even with group permissions. Unassigned staff can be assigned but cannot be
+blocked until they join the lead’s team. Other leads and superusers remain protected.
+
 These limits keep a membership decision from becoming a way to change administrative authority.
 
 ### Making membership determine access
@@ -87,7 +95,7 @@ The rollout procedure is:
 
 1. Identify the source database and its migration state.
 2. Stop permission and membership changes during the final cutover.
-3. Stop other database writers before an SQLite backup or file import.
+3. Stop other database writers before restoring a backup or importing data.
 4. Make a consistent backup. Test database restoration before cutover.
 5. Prepare a database copy through `accounts.0009` and `teams.0003`.
 6. Review team membership and group permissions on that copy.
@@ -154,19 +162,41 @@ Keep the backup until the rollout review is complete.
 
 | History scope | Recorded behavior |
 | --- | --- |
-| Included | I deliberately record object changes, protected operations, exports, and successful object detail reads. |
-| Excluded navigation | I exclude list views, searches, filters, pagination, and history reads. |
-| Other records | Reads of audit records and failed requests also stay outside object history. Authorization failures go separately to stderr. |
+| Object actions | Object changes, protected operations, exports, and successful object detail reads. |
+| List access | One `LIST_VIEW` per successful application list GET, including searches, filters, sorting, and pagination. |
+| Excluded | Audit list/detail/history reads, dashboard navigation, and failed requests. Authorization failures go separately to stderr. |
 
-I made this choice to limit repeated records from routine navigation and keep the history focused on individual object access.
-Opening a customer profile creates a read record. Moving through customer list pages does not.
-The cost is specific: the history cannot prove which lists or search results a staff member saw.
+List events use the existing `LogEntry` table. They store actor ID, email and team
+snapshots, timestamp, resource, whether search was used, applied admin filter names,
+and the number of rows displayed on that page. Search text, filter values, cursor
+values, and result IDs are not stored. A combined search/filter request creates one
+event, not one event per returned customer. The row count uses the loaded page;
+logging does not issue a total-match count.
 
-This is my interpretation of requirement 9, which asks for read and write logging.
-It deliberately limits the broader wording, "every admin action."
-The product owner must confirm whether this scope meets the audit need. The current tests enforce this decision.
-If navigation must also be recorded, I would add one event per request with the resource and permitted filter details.
-That approach would avoid a separate read record for every customer displayed in a list.
+List events have no object ID. Staff activity and period exports include them;
+individual object history does not. Audit browsing stays silent to avoid generating
+more events while reviewing existing events. Failed rendering creates no successful
+list event. If the required audit write fails, the request fails rather than silently
+returning an unrecorded successful read.
+
+This keeps requirement 9's read logging useful without a separate table or logging
+service. The metadata records a requested page, not proof that every row was inspected,
+and cannot reconstruct the exact query or result set. The product owner must confirm
+whether this level of evidence is sufficient.
+
+### Proposed retention approach (not implemented)
+
+Retain `LIST_VIEW` events for 30 days and other audit events, including profile reads,
+changes, membership decisions, blocks, and exports, for two years. These are proposed
+periods for product-owner approval, not current automatic deletion rules.
+
+The intended production implementation is one daily management command that deletes
+expired rows in small batches using event type and timestamp. Shorter list retention
+limits navigation volume; longer retention preserves individual action evidence.
+The same table keeps storage and exports simple. Cleanup and scheduling are outside
+this assignment slice: all events currently remain until explicitly removed. Backup
+expiration must also match the approved retention policy; deleting live rows does not
+remove backup copies.
 
 ### Keeping local setup small without claiming production scale
 
@@ -206,7 +236,7 @@ The Docker setup supports local review. Public hosting and HTTPS configuration n
 | Lead removal | Leads cannot remove themselves or another lead. |
 | Team activation | Team activation restores the retained group permissions. |
 | Historical teams | Unknown historical teams must remain unknown. |
-| Read audit scope | Object detail reads meet the selected read audit scope. |
+| Read audit scope | Object detail reads and one event per application list request meet the selected read audit scope. |
 | Export dates | Export dates use UTC. Both boundary dates are included. |
 | Export access | Export commands run under operator control with database access. |
 
@@ -214,13 +244,13 @@ The Docker setup supports local review. Public hosting and HTTPS configuration n
 
 | # | Question |
 | --- | --- |
-| 1 | Does the selected audit scope meet the requirement for read logging? |
+| 1 | Are list metadata and object reads sufficient, without storing exact searches or result IDs? |
 | 2 | Is there a reliable source of historical team membership and actor email? |
 | 3 | Where is the source database, and which migration state does it use? |
 | 4 | Who approves permission increases when legacy grants differ within a team? |
 | 5 | Can leads remove other leads? |
 | 6 | Should team activation restore access without another approval? |
-| 7 | Who can read or export staff activity, and how long must records remain? |
+| 7 | Who can read/export activity? Approve 30 days for list events and two years for other events? |
 | 8 | What response time and concurrent traffic must the customer pages support? |
 
 ## Run the project
@@ -269,7 +299,7 @@ use `setup_staging` for the seven-staff demo.
 Double-clicking `start_server.command`, or running it without arguments, starts
 both environments and also prepares fresh staging. Initialize production manually
 before using that mode. The launcher preserves configuration and existing data.
-It does not import local SQLite files. Containers keep running after it closes.
+Containers keep running after it closes.
 If the selected apps and their databases are already running and healthy, rerunning
 the launcher shows their URLs and management commands without rebuilding or seeding.
 To rebuild, run `docker compose down --remove-orphans` from this directory, then
@@ -312,6 +342,14 @@ use `docker ps` to identify it, or change `PRODUCTION_PORT` / `STAGING_PORT` in 
 
 The staging credentials and roster are listed above. Setup preserves later edits.
 
+Staging mounts the checkout read-only and runs Django's development server with
+automatic code and browser reloading. Save Python, template, or static-file edits
+and the active browser tab refreshes automatically. After enabling this setup,
+run `docker compose up -d --build --no-deps staging` once and reload the open page
+once to connect the browser reloader. Dependency changes still require rebuilding;
+schema changes still require running migrations explicitly. Production continues
+to run the code built into its image under Gunicorn.
+
 Each service has its own database volume, secret, and browser cookies.
 Django connects as `slanberg`, a database owner without PostgreSQL superuser,
 role creation, database creation, replication, or row-security bypass privileges.
@@ -332,8 +370,9 @@ Compose sets `APP_ENV` for each service.
 Old `.env` values for `APP_ENV` and `PORT` do not select a service.
 
 Docker binds the ports to localhost.
-The image uses Gunicorn with one worker and runs as UID/GID 10001.
-WhiteNoise serves static files. Application logs use stdout and stderr.
+Production uses Gunicorn with one worker and WhiteNoise for static files;
+staging uses `runserver` with live static files. Both run as UID/GID 10001.
+Application logs use stdout and stderr.
 The health check tests TCP access. It does not test database readiness.
 Container startup does not apply migrations.
 
@@ -366,9 +405,8 @@ See [the test guide](tests/README.md) for a behavior map and maintenance convent
 Install the development dependencies and Playwright Chromium as shown above.
 Use production settings for the disposable test database to avoid staging seed grants.
 Dedicated staging migration tests explicitly approve their seeded fixture access.
-Migration scenarios use disposable databases on the selected backend, so PostgreSQL
-runs also exercise historical migrations and cutover checks on PostgreSQL.
-The transfer scenario explicitly exports SQLite and imports PostgreSQL, checking
+Migration scenarios use disposable PostgreSQL databases for historical migrations
+and cutover checks. The transfer scenario exports and imports PostgreSQL data, checking
 account IDs, passwords, team grants, blocked state, history, and sequence resets.
 Run the full suite:
 
@@ -412,47 +450,9 @@ An email change can require separate exports for each historical email.
 
 ## Database operations
 
-### Transfer an existing SQLite database
-
-The new PostgreSQL volumes start empty. Existing SQLite files and legacy Docker
-volumes are retained, but the launcher does not transfer their contents.
-Keep the previous application version and a consistent SQLite backup for rollback.
-Stop all source writers throughout export, validation, and cutover.
-First finish the team permission rollout on the source using the previous version.
-The source must have all current migrations applied before this procedure.
-
-For a local production SQLite file, export all application rows, including rows
-hidden by default managers. Django uses natural keys for content types and permissions:
-
-```sh
-APP_ENV=production DJANGO_SECRET_KEY='<secret>' DJANGO_DB_ENGINE=sqlite \
-  python manage.py dumpdata --all --natural-foreign --exclude contenttypes \
-  --exclude auth.permission --indent 2 --output /tmp/production-data.json
-```
-
-`DJANGO_DATA_DIR` can select a directory containing `db.production.sqlite3`.
-For a legacy Docker volume, export with the previous image while that volume is mounted.
-Do not export a staging source into production.
-
-Initialize an empty production destination, then load the export:
-
-```sh
-docker compose build
-docker compose run --rm production python manage.py migrate
-docker compose run --rm -T production python manage.py loaddata --format=json - < /tmp/production-data.json
-```
-
-For staging, first complete the documented staging migration approval on the empty
-destination. Staging migrations create sample records; remove those records from
-this new, disposable destination before import so they cannot collide with source IDs.
-Do not clear an existing destination that contains data you need.
-
-Validate record counts, staff memberships, permission sets, audit history, and
-representative logins against the source before starting the application.
-`loaddata` resets PostgreSQL sequences for loaded models. Retain the source backup
-until validation is complete. If validation fails, keep writers stopped and return
-to the previous application and SQLite database. Changes written after cutover
-need reconciliation before any rollback.
+The application and all tests require PostgreSQL. Other database backends are not supported.
+Configure connections with `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
+`POSTGRES_HOST`, and `POSTGRES_PORT`.
 
 ### Logs and checks
 
@@ -484,7 +484,6 @@ docker compose up -d production
 
 Use `staging_db` and `slanberg_staging` for staging operations.
 Production uses `production_postgres`; staging uses `staging_postgres`.
-Legacy `app_data` and `staging_data` SQLite volumes remain available for recovery.
 `docker compose down` preserves volumes; `docker compose down -v` deletes them.
 Keep independent backup copies and the same Compose project name.
 Local commands read PostgreSQL connection values from environment variables, not `.env`.

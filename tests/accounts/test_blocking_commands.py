@@ -28,6 +28,7 @@ class BlockingCommandTests(BlockingSetup, TestCase):
     def test_staff_audit_failure_rolls_back_both_transitions(self):
         """Catches blocking staff outside the transaction used for auditing."""
         self.grant('block_staffmembership', 'unblock_staffmembership')
+        User.objects.filter(pk=self.staff.pk).update(team=self.team)
         self.client.force_login(self.lead)
         for operation, initially_blocked in (('block', False), ('unblock', True)):
             User.objects.filter(pk=self.staff.pk).update(is_blocked=initially_blocked)

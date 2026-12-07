@@ -29,6 +29,7 @@ SESSION_COOKIE_NAME = f'{APP_ENV}_sessionid'
 CSRF_COOKIE_NAME = f'{APP_ENV}_csrftoken'
 
 DEBUG = APP_ENV == 'staging'
+BROWSER_RELOAD = DEBUG and os.environ.get('DJANGO_BROWSER_RELOAD') == '1'
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
 if not SECRET_KEY:
     if APP_ENV == 'production':
@@ -71,6 +72,10 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'config.urls'
 
+if BROWSER_RELOAD:
+    INSTALLED_APPS += ['django_browser_reload']
+    MIDDLEWARE += ['django_browser_reload.middleware.BrowserReloadMiddleware']
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
@@ -92,25 +97,16 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-# SQLite is an explicit legacy export/test option; normal runtime uses PostgreSQL.
-DATABASE_ENGINE = os.environ.get('DJANGO_DB_ENGINE', 'postgresql')
-if DATABASE_ENGINE == 'sqlite':
-    DATABASES = {'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': Path(os.environ.get('DJANGO_DATA_DIR', BASE_DIR)) / f'db.{APP_ENV}.sqlite3',
-    }}
-elif DATABASE_ENGINE == 'postgresql':
-    DATABASES = {'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.environ.get('POSTGRES_DB', f'slanberg_{APP_ENV}'),
-        'USER': os.environ.get('POSTGRES_USER', 'slanberg'),
-        'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
-        'HOST': os.environ.get('POSTGRES_HOST', 'localhost'),
-        'PORT': os.environ.get('POSTGRES_PORT', '5432'),
-    }}
-else:
-    raise ImproperlyConfigured('DJANGO_DB_ENGINE must be postgresql or sqlite.')
-
+if os.environ.get('DJANGO_DB_ENGINE', 'postgresql') != 'postgresql':
+    raise ImproperlyConfigured('DJANGO_DB_ENGINE must be postgresql.')
+DATABASES = {'default': {
+    'ENGINE': 'django.db.backends.postgresql',
+    'NAME': os.environ.get('POSTGRES_DB', f'slanberg_{APP_ENV}'),
+    'USER': os.environ.get('POSTGRES_USER', 'slanberg'),
+    'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+    'HOST': os.environ.get('POSTGRES_HOST', 'localhost'),
+    'PORT': os.environ.get('POSTGRES_PORT', '5432'),
+}}
 
 
 # Password validation

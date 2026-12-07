@@ -14,6 +14,13 @@ def has_active_team(user):
     ))
 
 
+def can_view_staff_directory(user):
+    return bool(
+        user.is_authenticated and user.is_active and user.is_staff and not user.is_blocked
+        and (user.is_superuser or not user.team_id or has_active_team(user))
+    )
+
+
 def can_manage_membership(actor, user, team):
     if not actor.is_authenticated or not actor.is_active or actor.is_blocked:
         return False

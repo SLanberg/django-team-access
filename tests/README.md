@@ -20,12 +20,12 @@ explains which plausible regression it catches.
 | Assigning, transferring, and removing members | `teams/test_membership.py` |
 | Lead and superuser admin boundaries | `teams/test_lead_admin.py`, `teams/test_team_admin.py` |
 | Team suspension and restored access | `teams/test_deactivation.py` |
-| Audit writes, reads, failures, and durable deletion history | `teams/test_audit_*.py` |
+| Audit writes, object/list reads, private search/filter metadata, failures, and durable deletion history | `teams/test_audit_*.py` |
 | Historical audit snapshots and legacy import | `auditlog/test_models.py` |
 | Audit exports, filtering, and download safety | `auditlog/test_exports.py` |
 | Automated staging setup, exact demo totals, production refusal, and reruns | `accounts/test_staging_setup.py` |
 | Historical staging seed data and preservation of edits | `accounts/test_seed.py` |
-| SQLite to PostgreSQL data transfer | `accounts/test_database_transfer.py` |
+| PostgreSQL data export and import | `accounts/test_database_transfer.py` |
 | Historical account migrations | `accounts/test_identity_migrations.py` |
 | Team access migration and preflight | `accounts/test_team_access_migration.py`, `accounts/test_cutover_check.py` |
 | Environment settings and startup | `accounts/test_environments.py` |
@@ -56,10 +56,8 @@ introduce staging seed grants that require cutover approval. Dedicated staging m
 scenarios explicitly approve their seed fixtures using a test-only helper.
 
 Historical migration and preflight scenarios create separate, randomly named
-PostgreSQL databases when the suite uses PostgreSQL. They drop those databases
-when each scenario ends. They use SQLite only when the suite explicitly selects
-`DJANGO_DB_ENGINE=sqlite`. The SQLite-to-PostgreSQL transfer scenario requires
-PostgreSQL and is skipped in SQLite-only runs.
+PostgreSQL databases and drop them when each scenario ends.
+All scenarios require PostgreSQL, including the export/import scenario.
 
 The full command still includes browser tests. The `browser` tag separates tests
 that need Playwright Chromium and permission to start a local HTTP server; it does

@@ -1,22 +1,19 @@
-"""Exercise the documented SQLite export and PostgreSQL import with real databases."""
+"""Exercise the documented PostgreSQL export and import with real databases."""
 import json
 from pathlib import Path
 import tempfile
 
-from django.db import connection
 from django.test import SimpleTestCase
-from unittest import skipUnless
 
 from tests.helpers import run_django, temporary_database
 
 
-@skipUnless(connection.vendor == 'postgresql', 'Requires a PostgreSQL test run')
 class DatabaseTransferTests(SimpleTestCase):
     databases = {'default'}
 
-    def test_sqlite_transfer_preserves_identity_permissions_and_history(self):
+    def test_postgresql_transfer_preserves_identity_permissions_and_history(self):
         """Catches missing rows, broken natural-key links, changed passwords, and stale sequences."""
-        with tempfile.TemporaryDirectory() as directory, temporary_database(engine='sqlite') as source, temporary_database() as target:
+        with tempfile.TemporaryDirectory() as directory, temporary_database() as source, temporary_database() as target:
             fixture = str(Path(directory) / 'transfer.json')
             exported = run_django('''
 from django.core.management import call_command

@@ -230,3 +230,38 @@ class ExportTests(TestCase):
                 response = self.client.get(url, {'log_id': value, 'export': 'json'})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(json.loads(response.content), [])
+
+    def test_excluded_action_is_hidden_from_list_and_both_export_formats(self):
+        """Catches ignored exclusions or exports dropping the person filter."""
+        self.client.force_login(self.admin)
+        LogEntry.objects.create(user_email='old@example.com', action='LIST_VIEW', changes={})
+        expected_ids = set(LogEntry.objects.filter(user_email='old@example.com', action='UPDATE').values_list('pk', flat=True))
+        url = reverse('admin:auditlog_logentry_changelist')
+        filters = {'staff_email': 'old@example.com', 'exclude_action': 'LIST_VIEW'}
+        page = self.client.get(url, filters)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual({entry.pk for entry in page.context['cl'].queryset}, expected_ids)
+        self.assertContains(page, '<option value="LIST_VIEW" selected>List view</option>', html=True)
+        self.assertContains(page, 'exclude_action=LIST_VIEW&amp;export=csv')
+        for format in ('json', 'csv'):
+            with self.subTest(format=format):
+                response = self.client.get(url, {**filters, 'export': format})
+                self.assertEqual(response.status_code, 200)
+                rows = (json.loads(response.content) if format == 'json' else
+                        list(csv.DictReader(io.StringIO(response.content.decode()))))
+                self.assertEqual({int(row['id']) for row in rows}, expected_ids)
+
+    def test_exclusion_chip_removes_only_exclusion_and_reset_clears_it(self):
+        """Catches sticky exclusions and chip links clearing unrelated filters."""
+        self.client.force_login(self.admin)
+        url = reverse('admin:auditlog_logentry_changelist')
+        filters = {'action': 'UPDATE', 'exclude_action': 'UPDATE', 'staff_email': 'old@example.com'}
+        page = self.client.get(url, filters)
+        self.assertEqual(page.context['cl'].result_count, 0)
+        chip = next(chip for chip in page.context['activity_chips'] if chip['label'] == 'Exclude action: Updated')
+        cleared = self.client.get(url + chip['url'])
+        self.assertEqual(cleared.context['cl'].result_count, 3)
+        self.assertEqual(cleared.context['activity_values']['action'], 'UPDATE')
+        self.assertEqual(cleared.context['activity_values']['staff_email'], 'old@example.com')
+        reset = self.client.get(url + page.context['activity_reset'])
+        self.assertEqual(reset.context['activity_values']['exclude_action'], '')

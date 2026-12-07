@@ -6,6 +6,8 @@
 <p id="activity-person-help" class="help">The person who performed the action. Search by name or email.</p>
 <label for="activity-action">Action</label>
 <select id="activity-action" name="action"><option value="">Any action</option>{% for value, label in activity_actions %}<option value="{{ value }}"{% if activity_values.action == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+<label for="activity-exclude-action">Exclude action</label>
+<select id="activity-exclude-action" name="exclude_action"><option value="">No exclusions</option>{% for value, label in activity_actions %}<option value="{{ value }}"{% if activity_values.exclude_action == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
 <label for="activity-date">Date</label>
 <select id="activity-date" name="date_range">{% for value, label in activity_dates %}<option value="{{ value }}"{% if activity_values.date_range == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
 <div id="activity-custom-dates">
