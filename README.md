@@ -180,7 +180,7 @@ The Docker setup supports local review. Public hosting and HTTPS configuration n
 2. Is there a reliable source of historical team membership and actor email?
 3. Where is the source database, and which migration state does it use?
 4. Who approves permission increases when legacy grants differ within a team?
-5. Can leads remove themselves or other leads?
+5. Can leads remove other leads?
 6. Should team activation restore access without another approval?
 7. Who can read or export staff activity, and how long must records remain?
 8. What response time and concurrent traffic must the customer pages support?
