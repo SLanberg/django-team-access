@@ -3,71 +3,96 @@ set -Eeuo pipefail
 cd "$(dirname "$0")"
 
 # Keep redirected output readable; use ANSI accents only in capable terminals.
-GREEN='' DIM='' RED='' RESET=''
+GREEN='' BOLD='' RED='' RESET='' UNDERLINE=''
 if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR+x}" ]; then
     GREEN=$'\033[1;32m'
-    DIM=$'\033[2m'
+    BOLD=$'\033[1m'
+    UNDERLINE=$'\033[4m'
     RED=$'\033[1;31m'
     RESET=$'\033[0m'
 fi
-printf '\n%s' "$GREEN"
-cat <<'CONSOLE'
-    +------------------------------------------------------+
-    |  L O C A L  / /  B O O T                             |
-    |  container control console                           |
-    +------------------------------------------------------+
-CONSOLE
-printf '%s\n' "$RESET"
+printf '\n%sBuilt by @Slanberg%s\nLocal environments\n\n' "$BOLD" "$RESET"
 
-LAUNCH_LOG=$(mktemp "${TMPDIR:-/tmp}/local-boot.XXXXXX")
+STEP_TIMEOUT=${STEP_TIMEOUT:-300}
+case "$STEP_TIMEOUT" in
+    ''|*[!0-9]*|0) printf 'STEP_TIMEOUT must be a positive number of seconds.\n' >&2; exit 1 ;;
+esac
+LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/local-boot.XXXXXX")
+LAUNCH_LOG="$LOG_DIR/setup.log"
+: > "$LAUNCH_LOG"
 TASK_PID=''
-cleanup() {
-    if [ -n "$TASK_PID" ]; then
-        kill "$TASK_PID" 2>/dev/null || true
-        wait "$TASK_PID" 2>/dev/null || true
-    fi
-    rm -f "$LAUNCH_LOG"
+# Track descendants without enabling Bash job control in the terminal.
+collect_children() {
+    local child
+    for child in $(pgrep -P "$1" 2>/dev/null || true); do
+        collect_children "$child"
+        TASK_CHILDREN+=("$child")
+    done
 }
-trap cleanup EXIT
+stop_task() {
+    [ -n "$TASK_PID" ] || return 0
+    TASK_CHILDREN=()
+    collect_children "$TASK_PID"
+    if [ "${#TASK_CHILDREN[@]}" -gt 0 ]; then
+        kill -TERM "${TASK_CHILDREN[@]}" 2>/dev/null || true
+    fi
+    kill -TERM "$TASK_PID" 2>/dev/null || true
+    if [ "${#TASK_CHILDREN[@]}" -gt 0 ]; then
+        sleep 1
+        kill -KILL "${TASK_CHILDREN[@]}" 2>/dev/null || true
+    fi
+    kill -KILL "$TASK_PID" 2>/dev/null || true
+    wait "$TASK_PID" 2>/dev/null || true
+    TASK_PID=''
+}
+trap stop_task EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 on_error() {
     trap - ERR
-    printf '\n  %s[ HALT ]%s  Boot sequence interrupted.\n\n' "$RED" "$RESET"
+    printf '\n%sStartup failed%s\n\n' "$RED" "$RESET"
     cat "$LAUNCH_LOG"
-    printf '\n  %s[ NEXT ]%s  Resolve the error above, then run again.\n' "$GREEN" "$RESET"
-    printf '  %s[ DATA ]%s  Existing data has been preserved.\n\n' "$DIM" "$RESET"
-    if [ -t 0 ]; then read -r -p '[ ENTER ] Close console > ' || true; fi
+    printf '\nLogs        %s\n' "$LOG_DIR"
+    if [ -t 0 ]; then read -r -p 'Press Enter to close. ' || true; fi
     exit 1
 }
 trap on_error ERR
 
-# Each stage keeps its own output so a failure can show the real diagnostic.
 run_step() {
-    local stage="$1" title="$2" tick=0 frame
+    local stage="$1" title="$2" tick=0 elapsed result=0 started=$SECONDS
+    local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
     shift 2
-    : > "$LAUNCH_LOG"
-    (trap - ERR EXIT; "$@") > "$LAUNCH_LOG" 2>&1 &
+    LAUNCH_LOG="$LOG_DIR/$(printf '%02d' "$stage").log"
+    (trap - ERR EXIT INT TERM; "$@") > "$LAUNCH_LOG" 2>&1 &
     TASK_PID=$!
-    if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
-        while kill -0 "$TASK_PID" 2>/dev/null; do
-            case $((tick % 4)) in 0) frame='>   ' ;; 1) frame='>>  ' ;; 2) frame='>>> ' ;; 3) frame=' >>>' ;; esac
-            printf '\r\033[2K  %s[ %s ]%s  %02d/05  %s' "$GREEN" "$frame" "$RESET" "$stage" "$title"
-            tick=$((tick + 1))
-            sleep 0.15
-        done
-    else
-        printf '  [ RUN  ]  %02d/05  %s\n' "$stage" "$title"
+    if [ ! -t 1 ] || [ "${TERM:-dumb}" = dumb ]; then
+        printf '·  %02d/%02d  %-22s  Running\n' "$stage" "${#STEPS[@]}" "$title"
     fi
-    local result=0
-    wait "$TASK_PID" || result=$?
-    TASK_PID=''
+    while kill -0 "$TASK_PID" 2>/dev/null; do
+        elapsed=$((SECONDS - started))
+        if [ "$elapsed" -ge "$STEP_TIMEOUT" ]; then
+            printf 'Stage timed out after %s seconds.\n' "$STEP_TIMEOUT" >> "$LAUNCH_LOG"
+            stop_task
+            result=124
+            break
+        fi
+        if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
+            printf '\r\033[2K%s%s%s  %02d/%02d  %-22s  %4ss' "" "${frames[tick % 10]}" "$RESET" "$stage" "${#STEPS[@]}" "$title" "$elapsed"
+        fi
+        tick=$((tick + 1))
+        sleep 0.1
+    done
+    if [ -n "$TASK_PID" ]; then
+        wait "$TASK_PID" || result=$?
+        TASK_PID=''
+    fi
+    elapsed=$((SECONDS - started))
     if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then printf '\r\033[2K'; fi
     if [ "$result" -ne 0 ]; then
-        printf '  %s[ FAIL ]%s  %02d/05  %s\n' "$RED" "$RESET" "$stage" "$title"
+        printf '%s✗%s  %02d/%02d  %-22s  %4ss  Failed\n' "$RED" "$RESET" "$stage" "${#STEPS[@]}" "$title" "$elapsed"
         return "$result"
     fi
-    printf '  %s[  OK  ]%s  %02d/05  %s\n' "$GREEN" "$RESET" "$stage" "$title"
+    printf '%s✓%s  %02d/%02d  %-22s  %4ss\n' "$GREEN" "$RESET" "$stage" "${#STEPS[@]}" "$title" "$elapsed"
 }
 
 command -v docker >/dev/null || { printf 'Install Docker Desktop or Docker Engine first.\n' > "$LAUNCH_LOG"; false; }
@@ -91,15 +116,9 @@ wait_for_engine() {
         printf 'Start your Docker engine, then launch this script again.\n'
         return 1
     fi
-    local attempt
-    for attempt in {1..120}; do
-        if docker info >/dev/null 2>&1; then return; fi
-        sleep 1
-    done
-    printf 'Docker did not become ready within 120 seconds. Check your Docker runtime and context.\n'
-    return 1
+    # The stage runner owns the timeout, including runtime startup time.
+    until docker info >/dev/null 2>&1; do sleep 1; done
 }
-run_step 1 'Connect :: Docker engine' wait_for_engine
 
 prepare_config() {
     if [ ! -f .env ]; then
@@ -116,43 +135,39 @@ prepare_config() {
     fi
     "${COMPOSE[@]}" config --quiet
 }
-run_step 2 'Load    :: runtime configuration' prepare_config
-run_step 3 'Build   :: application images' "${COMPOSE[@]}" build production staging
 
-# Initialize fresh databases only. Existing databases require reviewed migrations,
-# including the documented team-permission cutover preflight when applicable.
-verify_databases() {
-    local service
-    for service in production staging; do
-        printf 'Checking %s database.\n' "$service"
-        "${COMPOSE[@]}" run --rm --no-deps -T "$service" python -c '
-from pathlib import Path
-import os, django
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
-django.setup()
-from django.conf import settings
-from django.core.management import call_command
-path = Path(settings.DATABASES["default"]["NAME"])
-if path.exists() and path.stat().st_size:
-    print("Existing database: checking for unapplied migrations.")
-    print("If pending, review README migration instructions and apply them explicitly.")
-    call_command("migrate", check_unapplied=True)
-else:
-    call_command("migrate", interactive=False)
-' || return $?
-    done
-}
-run_step 4 'Verify  :: database migrations' verify_databases
-run_step 5 'Launch  :: applications / health checks' "${COMPOSE[@]}" up -d --remove-orphans --wait --wait-timeout 90 production staging
+build_images() { "${COMPOSE[@]}" build production staging; }
+launch_apps() { "${COMPOSE[@]}" up -d --remove-orphans --wait --wait-timeout "$STEP_TIMEOUT" production staging; }
 
-printf '\n  %s[ LIVE ]%s  Application online.\n' "$GREEN" "$RESET"
+# Add or reorder stages here; numbering and the total are automatic.
+STEPS=(wait_for_engine prepare_config build_images launch_apps)
+TITLES=('Docker engine' 'Configuration' 'Build images' 'Start applications')
+for ((i = 0; i < ${#STEPS[@]}; i++)); do
+    run_step "$((i + 1))" "${TITLES[i]}" "${STEPS[i]}"
+done
+
+printf '\n%sReady%s\n\n' "$BOLD" "$RESET"
 for service in production staging; do
     "${COMPOSE[@]}" port "$service" 8000 | while IFS= read -r address; do
-        printf '  %s > http://%s/admin/\n' "$service" "$address"
+        # Compose may report wildcard bindings; browsers need a usable host.
+        case "$address" in
+            0.0.0.0:*) address="127.0.0.1:${address##*:}" ;;
+            '[::]:'*|':::'*) address="[::1]:${address##*:}" ;;
+        esac
+        case "$service" in production) label=Production ;; staging) label=Staging ;; esac
+        url="http://$address/admin/"
+        printf '%-10s  ' "$label"
+        if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ]; then
+            # OSC 8 links open in the browser in terminals that support them.
+            printf '\033]8;;%s\033\\%s%s%s%s\033]8;;\033\\\n' "$url" "$GREEN" "$UNDERLINE" "$url" "$RESET"
+        else
+            printf '%s\n' "$url"
+        fi
     done
 done
-printf '\n  Logs  > %s logs -f\n  Stop  > %s stop\n' "${COMPOSE[*]}" "${COMPOSE[*]}"
-printf '  Admin > %s exec production python manage.py createsuperuser\n' "${COMPOSE[*]}"
-printf '  Staging login > admin@example.com / admin (initial seed credentials)\n'
-printf '\nThe app keeps running after this window closes.\n'
-if [ -t 0 ]; then read -r -p '[ ENTER ] Close console > ' || true; fi
+printf '\nLogs        %s\n' "$LOG_DIR"
+printf 'Follow      %s logs -f\nStop        %s stop\n' "${COMPOSE[*]}" "${COMPOSE[*]}"
+printf 'Admin       %s exec production python manage.py createsuperuser\n' "${COMPOSE[*]}"
+printf 'Staging     %s exec staging python manage.py changepassword admin@example.com\n' "${COMPOSE[*]}"
+printf '\nApplications keep running after this window closes.\n'
+if [ -t 0 ]; then read -r -p 'Press Enter to close. ' || true; fi

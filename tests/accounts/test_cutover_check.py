@@ -169,3 +169,69 @@ print(json.dumps({'status': status, 'unchanged': unchanged, 'report': report,
         self.assertTrue(result['blocked_after_change'])
         self.assertTrue(result['cleared'])
         self.assertTrue(result['customer_preserved'])
+
+    def test_staff_without_legacy_grants_need_approval_for_new_team_access(self):
+        """Catches skipping grantless or inactive staff, and requiring approval for exempt accounts."""
+        code = '''
+import json
+from io import StringIO
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
+from django.db.migrations.loader import MigrationLoader
+call_command('migrate', 'accounts', '0009', verbosity=0)
+call_command('migrate', 'teams', '0003', verbosity=0)
+loader = MigrationLoader(connection)
+apps = loader.project_state(list(loader.applied_migrations)).apps
+User = apps.get_model('accounts', 'User')
+Team = apps.get_model('teams', 'Team')
+Group = apps.get_model('auth', 'Group')
+Permission = apps.get_model('auth', 'Permission')
+ContentType = apps.get_model('contenttypes', 'ContentType')
+ct, _ = ContentType.objects.get_or_create(app_label='teams', model='team')
+permission, _ = Permission.objects.get_or_create(content_type=ct, codename='view_team', defaults={'name': 'View team'})
+group = Group.objects.create(name='Readers')
+group.permissions.add(permission)
+team = Team.objects.create(name='Enabled')
+team.groups.add(group)
+disabled = Team.objects.create(name='Disabled', is_active=False)
+disabled.groups.add(group)
+for email, staff, active, superuser, assigned in [
+    ('new@example.com', True, True, False, team),
+    ('inactive@example.com', True, False, False, team),
+    ('super@example.com', True, True, True, team),
+    ('customer@example.com', False, True, False, None),
+    ('disabled@example.com', True, True, False, disabled),
+]:
+    User.objects.create(email=email, first_name='A', last_name='User',
+        is_staff=staff, is_active=active, is_superuser=superuser, team=assigned)
+before = list(connection.connection.iterdump())
+output = StringIO()
+try:
+    call_command('check_team_cutover', stdout=output)
+    status = 0
+except CommandError as error:
+    status = error.returncode
+try:
+    call_command('migrate', verbosity=0)
+    blocked = False
+except RuntimeError as error:
+    blocked = 'permission increases' in str(error)
+print(json.dumps({'report': json.loads(output.getvalue()), 'status': status,
+    'blocked': blocked, 'unchanged': before == list(connection.connection.iterdump())}))
+'''
+        with temporary_database() as database:
+            result = run_django(code, environment='production',
+                                variables={'DJANGO_SECRET_KEY': 'test-only-secret'}, database=database)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = json.loads(result.stdout)
+        self.assertEqual(result['status'], 1)
+        self.assertTrue(result['blocked'])
+        self.assertTrue(result['unchanged'])
+        self.assertEqual(result['report']['affected_staff'], [])
+        self.assertFalse(result['report']['ready_for_cutover'])
+        self.assertEqual({row['email']: row['gained_permissions']
+                          for row in result['report']['permission_increases']}, {
+            'new@example.com': ['teams.view_team'],
+            'inactive@example.com': ['teams.view_team'],
+        })

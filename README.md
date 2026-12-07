@@ -237,8 +237,9 @@ Double-click `start_server.command`, or run:
 
 The launcher uses an available Docker engine.
 It can start Colima or Docker Desktop when installed.
-It creates missing secrets, builds the image, and prepares fresh databases.
-It stops if an existing database has pending migrations.
+It creates missing secrets, builds the image, and starts both environments.
+It does not check or apply database migrations during launch.
+Before the first launch, initialize the databases using the manual setup below.
 Follow the rollout plan before applying migrations to an existing database.
 
 The launcher preserves existing configuration and data.
@@ -266,7 +267,14 @@ Containers continue to run after the launcher closes.
    ```sh
    docker compose build
    docker compose run --rm production python manage.py migrate
-   docker compose run --rm staging python manage.py migrate
+   docker compose run --rm staging python manage.py migrate accounts 0009
+   docker compose run --rm staging python manage.py migrate teams 0003
+   docker compose run --rm staging python manage.py check_team_cutover
+   # Review permission_increases, then copy approval_fingerprint from the report.
+   export TEAM_CUTOVER_APPROVAL='<reviewed approval_fingerprint>'
+   docker compose run --rm -e TEAM_CUTOVER_APPROVAL staging python manage.py check_team_cutover
+   docker compose run --rm -e TEAM_CUTOVER_APPROVAL staging python manage.py migrate
+   unset TEAM_CUTOVER_APPROVAL
    docker compose run --rm production python manage.py createsuperuser
    docker compose up -d --remove-orphans
    ```
@@ -318,6 +326,8 @@ Production requires `DJANGO_SECRET_KEY` and suitable `DJANGO_ALLOWED_HOSTS` valu
 All project tests and test helpers are in `tests/`.
 See [the test guide](tests/README.md) for a behavior map and maintenance conventions.
 Install the development dependencies and Playwright Chromium as shown above.
+Use production settings for the disposable test database to avoid staging seed grants.
+Dedicated staging migration tests explicitly approve their seeded fixture access.
 Run the full suite:
 
 ```sh

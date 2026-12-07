@@ -38,12 +38,17 @@ explains which plausible regression it catches.
 Run these commands from the repository root with the development dependencies installed:
 
 ```sh
+export APP_ENV=production DJANGO_SECRET_KEY=test-only-secret
 python manage.py test tests.accounts.test_login --verbosity 2
 python manage.py test tests.teams
 python manage.py test --exclude-tag=browser
 python manage.py test --tag=browser
 python manage.py test
 ```
+
+Use production settings for the disposable test database so initialization does not
+introduce staging seed grants that require cutover approval. Dedicated staging migration
+scenarios explicitly approve their seed fixtures using a test-only helper.
 
 The full command still includes browser tests. The `browser` tag separates tests
 that need Playwright Chromium and permission to start a local HTTP server; it does

@@ -76,6 +76,8 @@ print(json.dumps([get_user_model().objects.count(), Team.objects.count()]))
         with temporary_database() as database:
             staging = run_django('''
 from django.core.management import call_command
+from tests.helpers import approve_seed_cutover
+approve_seed_cutover()
 call_command('migrate', verbosity=0)
 ''', database=database)
             self.assertEqual(staging.returncode, 0, staging.stderr)
