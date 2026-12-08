@@ -99,7 +99,7 @@ on_error() {
         printf 'Or set unused PRODUCTION_PORT and STAGING_PORT values in .env.\n'
     fi
     printf '\nLogs        %s\n' "$LOG_DIR"
-    if [ -t 0 ]; then read -r -p 'Press Enter to close. ' || true; fi
+    if [ -t 0 ] && [ -t 1 ]; then read -r -p 'Press Enter to close. ' || true; fi
     exit 1
 }
 trap on_error ERR
@@ -245,4 +245,4 @@ management_help
 printf 'Admin       %s exec production python manage.py createsuperuser\n' "${COMPOSE[*]}"
 printf 'Staging     %s exec staging python manage.py changepassword admin@example.com\n' "${COMPOSE[*]}"
 printf '\nApplications keep running after this window closes.\n'
-if [ -t 0 ]; then read -r -p 'Press Enter to close. ' || true; fi
+if [ -t 0 ] && [ -t 1 ]; then read -r -p 'Press Enter to close. ' || true; fi

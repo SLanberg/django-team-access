@@ -1,4 +1,4 @@
-"""Team leads manage membership without gaining account administration."""
+"""Team leads create staff and manage membership within their team."""
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.test import TestCase
@@ -49,7 +49,7 @@ class LeadAdminTests(TeamSetup, TestCase):
         self.assertEqual(self.available.get_full_name(), 'Alex Rivera')
         self.assertTrue(self.available.is_staff)
         self.assertTrue(self.available.is_active)
-        self.assertFalse(self.available.is_blocked)
+        self.assertTrue(self.available.is_blocked)
         self.assertFalse(self.available.is_superuser)
         self.assertFalse(self.available.is_team_lead)
         self.assertTrue(self.available.check_password(PASSWORD))
@@ -85,7 +85,7 @@ class LeadAdminTests(TeamSetup, TestCase):
         self.support.refresh_from_db()
         self.assertEqual(self.support.name, 'Support')
 
-    def test_lead_cannot_create_accounts_reset_passwords_or_manage_groups_and_teams(self):
+    def test_lead_cannot_use_identity_editor_reset_passwords_or_manage_groups_and_teams(self):
         """Catches hiding admin links without enforcing restrictions on write requests."""
         for url, data in (
             (reverse('admin:accounts_user_add'), {'email': 'forged@example.com'}),
@@ -121,3 +121,49 @@ class LeadAdminTests(TeamSetup, TestCase):
                 self.assertIn(response.status_code, (302, 403, 404))
         self.sales.refresh_from_db()
         self.assertEqual(self.sales.name, 'Sales')
+
+    def test_lead_can_create_staff_in_own_team_with_audited_identity(self):
+        """Catches missing creation, forged privilege/team fields, or missing actor history."""
+        from auditlog.models import LogEntry
+        url = reverse('admin:accounts_staffmembership_add')
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'name="password1"')
+        response = self.client.post(url, {
+            'email': 'new-staff@example.com', 'first_name': 'New', 'last_name': 'Staff',
+            'password1': PASSWORD, 'password2': PASSWORD, '_save': 'Save',
+            'team': self.sales.pk, 'is_superuser': 'on', 'is_team_lead': 'on',
+            'is_blocked': 'on', 'groups': [self.group.pk],
+            'user_permissions': [self.permission.pk],
+        })
+        self.assertEqual(response.status_code, 302)
+        staff = User.objects.get(email='new-staff@example.com')
+        self.assertEqual(staff.team, self.support)
+        self.assertTrue(staff.is_staff)
+        self.assertTrue(staff.is_active)
+        self.assertTrue(staff.check_password(PASSWORD))
+        self.assertFalse(staff.is_superuser)
+        self.assertFalse(staff.is_team_lead)
+        self.assertFalse(staff.is_blocked)
+        self.assertFalse(staff.groups.exists())
+        self.assertFalse(staff.user_permissions.exists())
+        events = LogEntry.objects.filter(object_id=str(staff.pk), changes__object_type='accounts.user')
+        self.assertCountEqual(events.values_list('action', flat=True), ['CREATE', 'ADD_MEMBER'])
+        for event in events:
+            self.assertEqual(event.actor_id, self.lead.pk)
+            self.assertEqual(event.user_email, self.lead.email)
+        self.assertEqual(events.get(action='ADD_MEMBER').changes['team_id'], self.support.pk)
+
+    def test_non_leads_cannot_create_staff_even_with_permissions(self):
+        """Catches ordinary staff or inactive-team leads gaining account creation."""
+        self.group.permissions.set(Permission.objects.all())
+        self.support.groups.add(self.group)
+        for actor in (self.member, self.customer):
+            self.client.force_login(actor)
+            response = self.client.post(reverse('admin:accounts_staffmembership_add'), {})
+            self.assertIn(response.status_code, (302, 403))
+        self.support.is_active = False
+        self.support.save()
+        self.client.force_login(self.lead)
+        response = self.client.post(reverse('admin:accounts_staffmembership_add'), {})
+        self.assertIn(response.status_code, (302, 403))

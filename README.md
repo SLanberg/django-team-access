@@ -37,10 +37,12 @@ Customers cannot belong to teams. Each team has a unique name, a description, an
 Staff can browse all teams and the All Staff directory. The My Team view filters
 the directory to their own team. Team detail pages list members and link to their
 membership pages. Leads can assign unassigned staff to their own active team.
-Leads of active teams can block and unblock ordinary staff in their own team without
-additional group grants. Leads cannot block or change staff belonging to another
-team, even with group permissions. Unassigned staff can be assigned but cannot be
-blocked until they join the lead’s team. Other leads and superusers remain protected.
+Leads of active teams can block and unblock customers, ordinary staff in their own
+team, and unassigned staff without additional group grants. Ordinary employees need
+separate customer or staff blocking and unblocking permissions from their active
+team. Staff permissions apply only to ordinary staff in their own team and unassigned
+staff. Leads and employees cannot block staff belonging to another team, even with
+group permissions. Other leads and superusers remain protected.
 
 These limits keep a membership decision from becoming a way to change administrative authority.
 
@@ -231,7 +233,7 @@ The Docker setup supports local review. Public hosting and HTTPS configuration n
 | --- | --- |
 | Membership | A staff account can remain unassigned and have no team permissions. |
 | Leadership | A team can have more than one lead. |
-| Staff accounts | Leads can add existing unassigned staff. Superusers create staff accounts. |
+| Staff accounts | Leads can add existing unassigned staff and create staff accounts in their own team. Superusers can also create staff accounts. Creation and team assignment are logged. |
 | Transfers | Only superusers can transfer staff directly between teams. |
 | Lead removal | Leads cannot remove themselves or another lead. |
 | Team activation | Team activation restores the retained group permissions. |
@@ -399,6 +401,51 @@ must follow the rollout plan; setup never approves existing permission changes.
 Production requires `DJANGO_SECRET_KEY` and suitable `DJANGO_ALLOWED_HOSTS` values.
 
 ## Run the tests
+
+### Dedicated test containers
+
+Run the full suite, including browser tests, with Docker Compose:
+
+```sh
+docker compose -f compose.test.yaml run --build --rm test
+```
+
+If Compose is installed as a standalone command, use `docker-compose` in place
+of `docker compose` in these commands.
+
+This separate Compose project requires no `.env` file, local PostgreSQL installation,
+or application secrets. It builds a test runner with development dependencies,
+Chromium, and PostgreSQL 17 client tools. PostgreSQL 17 runs in `test_db` without a
+published host port. The runner connects through a test role with `CREATEDB`
+and no superuser privileges.
+The fixed credentials are for this isolated test environment only.
+The runner uses `tests.settings`: production behavior with unhashed static asset
+URLs so Django’s live test server can serve CSS and JavaScript for browser tests.
+
+The database uses temporary storage. It remains available between test runs until
+its container stops; stopping it discards all database data. Django creates and
+removes its own test database during each normal run. Do not run simultaneous
+suites against the same Compose project; use a different `-p` project name for each.
+
+Pass test labels and Django options directly to the runner:
+
+```sh
+docker compose -f compose.test.yaml run --build --rm test tests.teams.test_lead_admin
+docker compose -f compose.test.yaml run --build --rm test --exclude-tag=browser
+docker compose -f compose.test.yaml run --build --rm test --tag=browser
+```
+
+Stop and remove the test database and network when finished:
+
+```sh
+docker compose -f compose.test.yaml down
+```
+
+For CI, use the test runner's exit status and always run the cleanup command,
+including after a failed test run. Staging and production use the separate
+`compose.yaml` project.
+
+### Local test execution
 
 All project tests and test helpers are in `tests/`.
 See [the test guide](tests/README.md) for a behavior map and maintenance conventions.

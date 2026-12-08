@@ -110,7 +110,7 @@ class AdminBrowserTests(StaticLiveServerTestCase):
         lead = create_account('browser-lead@example.com', is_staff=True, is_team_lead=True, team=team)
         root = create_account('browser-root@example.com', is_staff=True, is_superuser=True)
         customer = create_account('browser-client@example.com')
-        staff = create_account('browser-staff@example.com', is_staff=True)
+        staff = create_account('browser-staff@example.com', is_staff=True, team=team)
         other_root = create_account('browser-other-root@example.com', is_staff=True, is_superuser=True)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()

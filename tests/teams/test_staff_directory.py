@@ -42,7 +42,6 @@ class StaffDirectoryTests(TeamSetup, TestCase):
         self.client.force_login(self.lead)
         for target, expected_team, expected_status in (
             (self.outsider, self.sales.pk, 403),
-            (self.available, self.support.pk, 302),
             (self.second_lead, self.support.pk, 403),
         ):
             with self.subTest(target=target.email):

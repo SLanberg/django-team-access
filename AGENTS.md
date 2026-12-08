@@ -37,6 +37,16 @@ git commit -m "refactor(frontend): organize component structure and enforce US E
 - Add rules for en-US standards and the quick commit trigger"
 ```
 
+# Tests are protected requirements
+
+- Do not modify, delete, rename, skip, disable, or weaken existing tests, fixtures, assertions, snapshots, or test configuration without explicit user approval for the specific change.
+- A failing test is evidence to investigate, not permission to change the expected behavior.
+- Fix production code to satisfy established requirements and tests.
+- If a test appears incorrect, explain the conflict and propose the exact test change. Wait for approval before applying it.
+- Do not change fixtures merely to make the implementation pass.
+- Adding new tests is allowed, but must not replace or weaken existing coverage.
+- Before completing work, inspect the diff and report any changes to existing tests or test configuration.
+
 # Behavioral testing
 
 Use the `meaningful-testing` skill when writing or rewriting tests.

@@ -144,12 +144,10 @@ class BlockingPermissionTests(BlockingSetup, TestCase):
                 self.assertTrue(target.is_blocked)
         self.assertFalse(LogEntry.objects.exists())
 
-    def test_lead_cannot_block_without_permission(self):
+    def test_lead_cannot_block_protected_roles_without_permission(self):
         """Catches a missing grant or protected role being bypassed by a direct block request."""
         self.client.force_login(self.lead)
         for target, section in (
-            (self.customer, 'customer'),
-            (self.staff, 'staffmembership'),
             (self.other_lead, 'staffmembership'),
             (self.other_root, 'staffmembership'),
         ):
@@ -163,12 +161,10 @@ class BlockingPermissionTests(BlockingSetup, TestCase):
                 self.assertFalse(target.is_blocked)
         self.assertFalse(LogEntry.objects.exists())
 
-    def test_lead_cannot_unblock_without_permission(self):
+    def test_lead_cannot_unblock_protected_roles_without_permission(self):
         """Catches a missing grant or protected role being bypassed by a direct unblock request."""
         self.client.force_login(self.lead)
         for target, section in (
-            (self.customer, 'customer'),
-            (self.staff, 'staffmembership'),
             (self.other_lead, 'staffmembership'),
             (self.other_root, 'staffmembership'),
         ):
@@ -187,7 +183,6 @@ class BlockingPermissionTests(BlockingSetup, TestCase):
         self.grant('block_customer', 'block_staffmembership')
         self.client.force_login(self.operator)
         for target, section in (
-            (self.staff, 'staffmembership'),
             (self.other_lead, 'staffmembership'),
             (self.other_root, 'staffmembership'),
         ):
@@ -206,7 +201,6 @@ class BlockingPermissionTests(BlockingSetup, TestCase):
         self.grant('unblock_customer', 'unblock_staffmembership')
         self.client.force_login(self.operator)
         for target, section in (
-            (self.staff, 'staffmembership'),
             (self.other_lead, 'staffmembership'),
             (self.other_root, 'staffmembership'),
         ):

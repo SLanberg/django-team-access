@@ -12,6 +12,7 @@ def can_set_blocked(actor, target, operation):
     if not has_active_team(actor) or target.is_superuser:
         return False
     if target.is_staff:
-        return (actor.is_team_lead and not target.is_team_lead
-                and target.team_id == actor.team_id)
-    return actor.has_perm(f'accounts.{operation}_customer')
+        return (not target.is_team_lead
+                and (actor.is_team_lead or actor.has_perm(f'accounts.{operation}_staffmembership'))
+                and target.team_id in (None, actor.team_id))
+    return actor.is_team_lead or actor.has_perm(f'accounts.{operation}_customer')

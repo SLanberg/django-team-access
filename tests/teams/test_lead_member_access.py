@@ -29,7 +29,7 @@ class LeadMemberAccessTests(TeamSetup, TestCase):
 
     def test_role_alone_does_not_allow_blocking_outsiders_or_leads(self):
         """Catches the own-team allowance extending to other teams or protected roles."""
-        for target in (self.outsider, self.available, self.lead, self.second_lead, self.admin):
+        for target in (self.outsider, self.lead, self.second_lead, self.admin):
             response = self.client.post(reverse('admin:accounts_staffmembership_block', args=[target.pk]))
             self.assertEqual(response.status_code, 403)
             target.refresh_from_db()

@@ -251,7 +251,7 @@ class StaffDirectoryScope(admin.SimpleListFilter):
 
 @admin.register(StaffMembership)
 class StaffMembershipAdmin(AccountAdmin):
-    """Role-scoped membership commands; no identity or credential editing."""
+    """Role-scoped staff creation and membership commands."""
     list_display = ('email', 'first_name', 'last_name', 'team', 'is_team_lead', 'is_blocked')
     actions = None
     change_list_template = 'admin/accounts/staffmembership/change_list.html'
@@ -280,6 +280,10 @@ class StaffMembershipAdmin(AccountAdmin):
         })
 
     def get_fieldsets(self, request, obj=None):
+        if obj is None:
+            return ((None, {'fields': (
+                'email', 'first_name', 'last_name', 'password1', 'password2',
+            )}),)
         return (
             (None, {'fields': ('email', 'first_name', 'last_name')}),
             ('Team', {'fields': ('team', 'team_history')}),
@@ -287,21 +291,38 @@ class StaffMembershipAdmin(AccountAdmin):
         )
 
     def get_readonly_fields(self, request, obj=None):
+        if obj is None:
+            return ()
         fields = ('email', 'first_name', 'last_name', 'team_history')
         if obj and not can_manage_membership(request.user, obj, request.user.team):
             fields += ('team',)
         return self.blocking_readonly_fields(request, obj, fields)
 
     def has_change_permission(self, request, obj=None):
+        if (obj is not None and request.method == 'POST' and 'team' in request.POST
+                and request.POST['team'] != str(obj.team_id or '')
+                and not can_manage_membership(request.user, obj, request.user.team)):
+            return False
         return super().has_change_permission(request, obj) or self.can_change_blocking(request, obj)
 
     def has_add_permission(self, request):
-        return False
+        return request.user.is_superuser or self._is_lead(request)
 
     def has_delete_permission(self, request, obj=None):
         return False
 
     def save_model(self, request, obj, form, change):
+        if not change:
+            obj.is_staff = True
+            obj.is_active = True
+            obj.is_superuser = False
+            obj.is_team_lead = False
+            obj.is_blocked = False
+            obj.team = request.user.team
+            obj.full_clean()
+            obj.save()
+            membership_events(actor_for_request(request), obj, None, False, created=True)
+            return
         previous = User.objects.select_for_update().get(pk=obj.pk)
         self.save_blocking(request, obj, previous)
         if 'team' in form.changed_data:
@@ -320,6 +341,15 @@ class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin)
     sortable_by = ()
     show_facets = admin.ShowFacets.NEVER
     show_full_result_count = False
+
+    @staticmethod
+    def _is_lead(request):
+        user = request.user
+        return (user.is_active and user.is_staff and not user.is_blocked
+                and user.is_team_lead and has_active_team(user))
+
+    def has_module_permission(self, request):
+        return super().has_module_permission(request) or self._is_lead(request)
 
     def get_changelist(self, request, **kwargs):
         from .pagination import CustomerChangeList
@@ -382,7 +412,7 @@ class CustomerAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, admin.ModelAdmin)
 
     def has_view_permission(self, request, obj=None):
         return (obj is None or not obj.is_staff and not obj.is_superuser) and (
-            super().has_view_permission(request, obj) or any(
+            self._is_lead(request) or super().has_view_permission(request, obj) or any(
                 request.user.has_perm(f'accounts.{operation}_customer')
                 for operation in ('block', 'unblock', 'export')
             )
