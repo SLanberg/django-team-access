@@ -402,6 +402,17 @@ Production requires `DJANGO_SECRET_KEY` and suitable `DJANGO_ALLOWED_HOSTS` valu
 
 ## Run the tests
 
+### GitHub Actions
+
+The `Tests` workflow in `.github/workflows/tests.yml` runs the full Django and
+browser test suite on every push and pull request. You can also start it manually
+from the repository's Actions tab. Local commits run after you push them to GitHub.
+
+The workflow uses the dedicated test containers described below and requires no
+repository secrets. It shows database logs when a run fails and cleans up the test
+containers after each run. Open the Actions tab or the pull request checks to see
+the results.
+
 ### Dedicated test containers
 
 Run the full suite, including browser tests, with Docker Compose:

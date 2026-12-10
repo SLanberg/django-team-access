@@ -1,0 +1,31 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Django and browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run full test suite
+        run: docker compose -f compose.test.yaml run --build --rm test
+
+      - name: Show database logs on failure
+        if: failure()
+        run: docker compose -f compose.test.yaml logs --no-color test_db
+
+      - name: Clean up test containers
+        if: always()
+        run: docker compose -f compose.test.yaml down --volumes --remove-orphans
