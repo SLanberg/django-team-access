@@ -121,6 +121,24 @@ class User(AbstractBaseUser, PermissionsMixin):
     def get_full_name(self):
         return f'{self.first_name} {self.last_name}'.strip()
 
+    @property
+    def is_authorized_superuser(self):
+        """Use for access decisions; is_superuser alone only describes a role."""
+        return self.is_active and not self.is_blocked and self.is_superuser
+
+    # Blocking must take precedence over PermissionsMixin's superuser shortcuts.
+    def has_perm(self, perm, obj=None):
+        return not self.is_blocked and super().has_perm(perm, obj)
+
+    async def ahas_perm(self, perm, obj=None):
+        return not self.is_blocked and await super().ahas_perm(perm, obj)
+
+    def has_module_perms(self, app_label):
+        return not self.is_blocked and super().has_module_perms(app_label)
+
+    async def ahas_module_perms(self, app_label):
+        return not self.is_blocked and await super().ahas_module_perms(app_label)
+
     def get_short_name(self):
         return self.first_name
 

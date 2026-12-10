@@ -8,6 +8,11 @@ from .models import Team
 from .request_access import cached
 
 
+def is_authorized_superuser(user):
+    """Anonymous visitors have no superuser authorization property."""
+    return getattr(user, 'is_authorized_superuser', False)
+
+
 def has_active_team(user):
     return cached(('active_team', user.pk), lambda: bool(
         user.pk and Team.objects.filter(members__pk=user.pk, is_active=True).exists()

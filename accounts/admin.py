@@ -7,7 +7,9 @@ from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.urls import path, reverse
 from django.views.decorators.http import require_POST
 
-from teams.permissions import can_manage_membership, can_view_staff_directory, has_active_team
+from teams.permissions import (
+    can_manage_membership, can_view_staff_directory, has_active_team, is_authorized_superuser,
+)
 from teams.services import set_membership
 from teams.audit import ExplicitLogAdminMixin, actor_for_request, membership_events, record
 from .blocking import can_set_blocked
@@ -60,7 +62,7 @@ class BlockingAdminMixin:
             raise Http404
         if self.opts.model_name == 'staffmembership' and not target.is_staff:
             raise Http404
-        if self.opts.model_name == 'user' and not request.user.is_superuser:
+        if self.opts.model_name == 'user' and not is_authorized_superuser(request.user):
             deny_access(request=request, target=target.pk, reason='superuser_required')
         actor = User.objects.select_for_update().get(pk=request.user.pk)
         if not can_set_blocked(actor, target, operation):
@@ -104,13 +106,14 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
     @staticmethod
     def _is_lead(request):
         user = request.user
-        return user.is_active and user.is_staff and user.is_team_lead and has_active_team(user)
+        return (user.is_active and user.is_staff and not user.is_blocked
+                and user.is_team_lead and has_active_team(user))
 
     def has_module_permission(self, request):
-        return request.user.is_superuser or self._is_lead(request)
+        return is_authorized_superuser(request.user) or self._is_lead(request)
 
     def has_view_permission(self, request, obj=None):
-        if request.user.is_superuser:
+        if is_authorized_superuser(request.user):
             return True
         if not self._is_lead(request):
             return False
@@ -120,21 +123,21 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
         )
 
     def has_change_permission(self, request, obj=None):
-        if request.user.is_superuser:
+        if is_authorized_superuser(request.user):
             return True
         return self._is_lead(request) and (
             obj is None or can_manage_membership(request.user, obj, request.user.team)
         )
 
     def has_add_permission(self, request):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_delete_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request).select_related('team')
-        if request.user.is_superuser:
+        if is_authorized_superuser(request.user):
             return queryset
         if not self._is_lead(request):
             return queryset.none()
@@ -143,7 +146,7 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
         )
 
     def get_fieldsets(self, request, obj=None):
-        if not request.user.is_superuser:
+        if not is_authorized_superuser(request.user):
             return (
                 (None, {'fields': ('email', 'first_name', 'last_name')}),
                 ('Team', {'fields': ('team', 'team_history')}),
@@ -151,17 +154,17 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
         return super().get_fieldsets(request, obj)
 
     def get_readonly_fields(self, request, obj=None):
-        if not request.user.is_superuser:
+        if not is_authorized_superuser(request.user):
             return self.blocking_readonly_fields(
                 request, obj, ('email', 'first_name', 'last_name', 'team_history'),
             )
         return self.blocking_readonly_fields(request, obj, super().get_readonly_fields(request, obj))
 
     def get_list_filter(self, request):
-        return self.list_filter if request.user.is_superuser else ()
+        return self.list_filter if is_authorized_superuser(request.user) else ()
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        if db_field.name == 'team' and not request.user.is_superuser:
+        if db_field.name == 'team' and not is_authorized_superuser(request.user):
             from teams.models import Team
             kwargs['queryset'] = Team.objects.filter(pk=request.user.team_id)
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
@@ -179,7 +182,7 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
         })
 
     def save_model(self, request, obj, form, change):
-        if request.user.is_superuser:
+        if is_authorized_superuser(request.user):
             previous = User.objects.select_for_update().get(pk=obj.pk) if change else None
             self.save_blocking(request, obj, previous)
             super().save_model(request, obj, form, change)
@@ -206,7 +209,7 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
 
     @transaction.atomic
     def user_change_password(self, request, id, form_url=''):
-        if not request.user.is_superuser:
+        if not is_authorized_superuser(request.user):
             deny_access(request=request, target=id, reason='superuser_required')
         obj = self.get_object(request, id)
         actor_for_request(request)
@@ -223,17 +226,17 @@ class AccountAdmin(BlockingAdminMixin, ExplicitLogAdminMixin, UserAdmin):
 class SuperuserAccountAdmin(AccountAdmin):
     """The unrestricted identity editor never consumes team permission grants."""
     def has_module_permission(self, request):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_view_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
-        return queryset if request.user.is_superuser else queryset.none()
+        return queryset if is_authorized_superuser(request.user) else queryset.none()
 
 
 class StaffDirectoryScope(admin.SimpleListFilter):
@@ -261,14 +264,14 @@ class StaffMembershipAdmin(AccountAdmin):
 
     def has_view_permission(self, request, obj=None):
         return can_view_staff_directory(request.user) and (
-            obj is None or obj.is_staff and (request.user.is_superuser or not obj.is_superuser)
+            obj is None or obj.is_staff and (is_authorized_superuser(request.user) or not obj.is_superuser)
         )
 
     def get_queryset(self, request):
         queryset = StaffMembership.objects.filter(is_staff=True).select_related('team')
         if not can_view_staff_directory(request.user):
             return queryset.none()
-        return queryset if request.user.is_superuser else queryset.filter(is_superuser=False)
+        return queryset if is_authorized_superuser(request.user) else queryset.filter(is_superuser=False)
 
     def get_list_filter(self, request):
         return (StaffDirectoryScope,)
@@ -306,7 +309,7 @@ class StaffMembershipAdmin(AccountAdmin):
         return super().has_change_permission(request, obj) or self.can_change_blocking(request, obj)
 
     def has_add_permission(self, request):
-        return request.user.is_superuser or self._is_lead(request)
+        return is_authorized_superuser(request.user) or self._is_lead(request)
 
     def has_delete_permission(self, request, obj=None):
         return False

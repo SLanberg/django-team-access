@@ -64,6 +64,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'accounts.middleware.BlockedAccountMiddleware',
     'teams.request_access.RequestAccessMiddleware',
     'config.access_logging.AccessDenialMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',

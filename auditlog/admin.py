@@ -5,6 +5,7 @@ from config.access_logging import deny_access
 from django.http import HttpResponse, HttpResponseBadRequest
 from .exports import write_export
 
+from teams.permissions import is_authorized_superuser
 from teams.audit import ExplicitLogAdminMixin, actor_for_request
 from .models import LogEntry
 from .filters import ActivityFilters, filter_dates, filter_context
@@ -35,10 +36,10 @@ class ActionHistoryAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
         return json.dumps(obj.changes, indent=2, ensure_ascii=False)
 
     def has_module_permission(self, request):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_view_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_add_permission(self, request):
         return False

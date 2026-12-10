@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils.html import format_html_join
 
 from .models import Team
-from .permissions import can_view_staff_directory
+from .permissions import can_view_staff_directory, is_authorized_superuser
 from .audit import ExplicitLogAdminMixin, actor_for_request, record
 
 
@@ -77,7 +77,7 @@ class TeamAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
         ) or None
 
     def has_view_permission(self, request, obj=None):
-        if request.user.is_superuser:
+        if is_authorized_superuser(request.user):
             return True
         return can_view_staff_directory(request.user)
 
@@ -85,13 +85,13 @@ class TeamAdmin(ExplicitLogAdminMixin, admin.ModelAdmin):
         return self.has_view_permission(request)
 
     def has_add_permission(self, request):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_delete_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
 
 admin.site.unregister(Group)
@@ -100,16 +100,16 @@ admin.site.unregister(Group)
 @admin.register(Group)
 class SuperuserGroupAdmin(ExplicitLogAdminMixin, GroupAdmin):
     def has_module_permission(self, request):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_view_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_add_permission(self, request):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_change_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
 
     def has_delete_permission(self, request, obj=None):
-        return request.user.is_superuser
+        return is_authorized_superuser(request.user)
